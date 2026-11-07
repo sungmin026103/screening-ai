@@ -557,8 +557,9 @@ elif nav == "import":
         key="import_upload",
     )
     st.markdown(
-        '<div class="small-note">지원 형식: PubMed NBIB, RIS, Web of Science CIW, CSV/TSV, Excel. DOI를 우선으로, 없으면 정규화된 제목으로 '
-        '중복을 판정합니다. 같은 문헌이 여럿이면 초록이 더 풍부한 쪽을 남기고, 연도 오름차순(오래된 → 최신)으로 정렬합니다.</div>',
+        '<div class="small-note">지원 형식: PubMed NBIB, RIS, Web of Science CIW, CSV/TSV, Excel. PMID·DOI·정규화된 제목·유사 제목 순으로 '
+        '중복을 판정하며, DOI나 PMID가 서로 다른 문헌은 합치지 않습니다. 같은 문헌이 여럿이면 초록이 더 풍부한 쪽을 남기고 '
+        '빈 DOI·PMID 등은 중복 레코드에서 채운 뒤, 연도 오름차순(오래된 → 최신)으로 정렬합니다.</div>',
         unsafe_allow_html=True,
     )
     if uploaded and st.button("업로드 및 중복 제거 실행", type="primary", width="stretch"):
@@ -586,7 +587,7 @@ elif nav == "import":
                 def _dedup_progress(stage, current, total):
                     if stage == "준비":
                         pct = 30
-                        text = "DOI 및 정확 제목 중복 확인 중"
+                        text = "PMID·DOI·정확 제목 중복 확인 중"
                     elif stage == "유사 제목 확인":
                         pct = 35 + int((current / max(total, 1)) * 50)
                         text = f"유사 제목 중복 확인 중 · {current}/{total} 연도 그룹"

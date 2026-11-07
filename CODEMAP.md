@@ -37,7 +37,7 @@
 | 분석(기능) | 진입 파일 | 핵심 함수/클래스 | 테스트 |
 |---|---|---|---|
 | 문헌 파일 가져오기 (RIS/NBIB/CIW/xlsx) | importers.py | `read_uploaded_file`, `combine_uploads`, `parse_ris`, `parse_nbib`, `parse_ciw`, `standardize_dataframe` | - |
-| 중복 제거 (제목/DOI, union-find) | dedup.py | `deduplicate_records`, `screening_export` | - |
+| 중복 제거 (PMID/DOI/제목/유사 제목, 식별자 충돌 방지 union-find) | dedup.py | `deduplicate_records`, `screening_export` | tests/test_dedup.py |
 | 텍스트/DOI/연도 정규화, 엑셀 저장 | utils.py | `normalize_title`, `normalize_doi`, `safe_year`, `dataframe_to_excel_bytes`, `save_json`, `load_json` | - |
 | 프로젝트 저장/불러오기 | projects.py | `create_project`, `list_projects`, `save_records`, `load_records`, `save_pico`, `save_project_state`, `project_progress` | - |
 | PICO 설정 | app.py (`nav == "pico"`) | `concept_gate_panel` | - |
