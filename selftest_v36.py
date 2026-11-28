@@ -182,8 +182,10 @@ def check_figures_tables() -> None:
         for fmt in ("png", "tiff", "pdf", "svg"):
             b = F.save_figure(fig, fmt, 120)
             assert len(b) > 2000, f"{k}.{fmt} 비어 있음"
-    w = M.forest_fig(r, st).get_size_inches()[0]
+    w = M.forest_fig(r, {**st, "style": 1}).get_size_inches()[0]
     assert abs(w - F.FIGW) < 0.05, f"V1 인쇄 폭이 6.3 in가 아님: {w}"
+    w3 = M.forest_fig(r, st).get_size_inches()[0]
+    assert w3 >= 12.0 - 1e-6, f"mono 캔버스 폭은 12 in 이상(박테리오루베린 최종과 같은 배치): {w3}"
     tabs = SUP.build_tables([r], "CR2", None, None)
     assert {t.code for t in tabs} >= {"S1", "S2", "S3", "S4", "S5", "S6", "S7"}
     import openpyxl

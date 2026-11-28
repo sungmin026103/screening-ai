@@ -136,7 +136,7 @@ class Pooled:
 
 @dataclass
 class ForestOptions:
-    style: int = 1                       # 1 = V1, 2 = V2
+    style: int = 3                       # 3 = mono-blue(기본, 박테리오루베린 최종 figure), 1 = V1, 2 = V2
     title: str = ""
     subtitle: str | None = None          # V1에서만 사용
     favours: tuple[str, str] | None = ("Favours Intervention", "Favours Control")
@@ -152,6 +152,9 @@ class ForestOptions:
     rename: dict = field(default_factory=dict)   # 그림에 표시할 이름 {원래 라벨: 새 라벨}
     legend_mode: str = "auto"            # auto(한 줄, 너무 작으면 두 줄) | one(항상 한 줄) | two(두 줄) | none(숨김)
     fav_highlight: int | None = None     # favours 라벨 중 강조색(Intervention) 쪽: 0 = 왼쪽, 1 = 오른쪽
+    strip: list | None = None            # mono: 하단 통계 칸 [(큰 글자, 작은 글자), …]
+    model_label: str = ""                # mono: 'Pooled effect' 아래 회색 글자
+    side_test: tuple | None = None       # mono: 오른쪽 'Subgroup difference' (큰 p 글자, 검정 통계량)
 
 
 # ---------------------------------------------------------------------------
@@ -370,9 +373,204 @@ def het_line(i2, tau2_L2, tau2_L3) -> str:
 # ---------------------------------------------------------------------------
 # 공통 렌더러
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# mono-blue (스타일 3) — 박테리오루베린 최종 02_make_figures.py의 draw_forest와 같은 배치·색·글자 크기
+# ---------------------------------------------------------------------------
+MONO = dict(ink="#16243a", acc="#13243b", grey="#6b7280", main="#4a78a8", line="#d6dce4", dark="#163b5f",
+            sig="#2f6aa8", ns="#b4c5d9", sub="#6f95bf", pi="#b9cbe0", zero="#8a94a3")
+
+
+def format_p(p) -> str:
+    """이탤릭 p: 유의하면 기준값(< 0.05 / 0.01 / 0.001), 아니면 실제 값."""
+    p = float(p)
+    s = "< 0.001" if p < .001 else "< 0.01" if p < .01 else "< 0.05" if p < .05 else f"= {p:.3f}"
+    return f"$\\mathit{{p}}$ {s}"
+
+
+def _render_mono(rows, pooled: Pooled | None, opts: ForestOptions):
+    C = MONO
+    sub = any(r[0] == "header" for r in rows)
+    if sub:                                   # 최종 subgroup 그림: pooled 행·하단 통계 칸 없음
+        pooled = None
+    show_pi = bool(opts.show_pi and pooled is not None and pooled.pi_lb is not None
+                   and np.isfinite(pooled.pi_lb) and pooled.pi_ub is not None and np.isfinite(pooled.pi_ub))
+    strip = [c for c in (opts.strip or []) if c] if pooled is not None else []
+    ind = .22 if sub else 0.0
+    # 연구 이름이 길면 그만큼 오른쪽 전체를 민다(원본은 고정 2.85 in)
+    lab_w = max([tw(r[1], 15) + ind for r in rows if r[0] == "study"] +
+                [tw(r[1], 15.5, "bold") for r in rows if r[0] == "header"] + [0.0])
+    d = max(0.0, .38 + lab_w + .3 - 2.85)
+    LX, PX0, PX1, VX, RULE_R, X0 = .38, 2.85 + d, 5.05 + d, 5.35 + d, 8.0 + d, 8.35 + d
+    W, RH = 12.0 + d, .37
+
+    vals = [v for r in rows if r[0] in ("study", "subtotal") for v in r[2:5]]
+    if pooled is not None:
+        vals += [pooled.mu, pooled.ci_lb, pooled.ci_ub] + ([pooled.pi_lb, pooled.pi_ub] if show_pi else [])
+    if opts.ref_line is not None:
+        vals.append(opts.ref_line)
+    if opts.x_limits is not None:
+        lo, hi = map(float, opts.x_limits)
+    else:
+        v = _finite(0.0, *vals)
+        lo, hi = min(v), max(v)
+        pad = .05 * (hi - lo or 1); lo, hi = lo - pad, hi + pad
+    stp = next(s_ for s_ in (.5, 1, 2, 5, 10, 20, 50, 100) if (hi - lo) / s_ <= 5)   # 2.2 in 축에 눈금 ≤ 5개
+    ticks = [t for t in np.arange(np.ceil(lo / stp) * stp, hi + 1e-9, stp)]
+
+    def mx(v):
+        return PX0 + (float(v) - lo) / (hi - lo) * (PX1 - PX0)
+
+    hh = {"header": 1.15, "study": 1, "subtotal": 1.1, "gap": .55}
+    TOP = 1.3 + (.35 if opts.subtitle else 0)
+    left_h = TOP + sum(hh.get(r[0], 1) for r in rows) * RH + .1
+    left_h += (.4 + (.62 if show_pi else .3)) if pooled is not None else .3
+    left_h += .33 + (2.0 if strip else .58 + .3) + .15
+    right_h = TOP - .25 + (2.375 if pooled is not None else 0) + (1.8 if opts.side_test else 0) + \
+        (.3 + .56 * 6 if opts.legend_mode != "none" else 0) + .4
+    H = max(left_h, right_h)
+
+    with mpl.rc_context(RC):
+        fig = new_figure((W, H))
+        a = fig.add_axes([0, 0, 1, 1])
+        a.set_xlim(0, W); a.set_ylim(0, H); a.axis("off")
+
+        def T(x, y, s_, **k):
+            return a.text(x, y, s_, va="center", **k)
+
+        def HL(x0, x1, y, lw=.8, c="#c9d0d9"):
+            a.plot([x0, x1], [y, y], color=c, lw=lw, solid_capstyle="butt")
+
+        def dia(x0, xm, x1, y, h, c):
+            a.add_patch(Polygon([[x0, y], [xm, y + h], [x1, y], [xm, y - h]], color=c, lw=0, zorder=5))
+
+        def head(y, t):
+            HL(X0, W - .3, y + .22, lw=1.0, c=C["ink"]); T(X0, y, t, fontsize=14.5, fontweight="bold", color=C["grey"])
+
+        a.add_patch(Rectangle((.22, H - .62), .06, .5, color=C["main"], lw=0))
+        T(.38, H - .37, opts.title, fontsize=20, fontweight="bold", color=C["ink"])
+        if opts.subtitle:
+            T(.38, H - .8, opts.subtitle, fontsize=14, color=C["grey"])
+        Hy = H - TOP + .25
+        T(LX, Hy, opts.left_header if opts.left_header != "Study (year)" else "Study", fontsize=15.5,
+          fontweight="bold", color=C["ink"])
+        T(VX + 1.3, Hy, f"{opts.effect_label} [95% CI]", fontsize=15, fontweight="bold", color=C["ink"], ha="center")
+
+        se = [(r[4] - r[3]) / 3.92 for r in rows if r[0] == "study"]
+        wmax = max([1 / s_ ** 2 for s_ in se if s_ > 0] or [1.0])
+        y = H - TOP; ytop = y; first = True
+        for kind, lab, e, lb, ub, *extra in rows:
+            h = hh.get(kind, 1) * RH
+            extra = extra[0] if extra else None
+            if kind == "header":
+                if not first:
+                    HL(LX, RULE_R, y - .02, c=C["line"])
+                first = False
+                t = T(LX, y - h * .55, lab, fontsize=15.5, fontweight="bold", color=C["acc"])
+                if extra:
+                    bb = t.get_window_extent(renderer=fig.canvas.get_renderer())
+                    xe = a.transData.inverted().transform((bb.x1, 0))[0]
+                    T(max(LX + 1.75, xe + .2), y - h * .55, extra, fontsize=12.5, color=C["grey"])
+            elif kind == "study":
+                yc = y - h / 2; sg = ub < 0 or lb > 0; c = C["sig"] if sg else C["ns"]
+                a.plot([mx(lb), mx(ub)], [yc, yc], color=c, lw=1.2, zorder=3)
+                for v in (lb, ub):
+                    a.plot([mx(v)] * 2, [yc - .045, yc + .045], color=c, lw=1.2, zorder=3)
+                s_ = (ub - lb) / 3.92
+                wr = (1 / s_ ** 2) / wmax if s_ > 0 else 1.0
+                a.plot(mx(e), yc, "s", ms=.72 * (4 + 10 * np.sqrt(wr)), color=c, mec="white", mew=.6, zorder=4)
+                T(LX + ind, yc, lab, fontsize=15, color=C["ink"])
+                T(VX, yc, f"{_m(e)} ({_m(lb)}, {_m(ub)})", fontsize=14.5, color=c if sg else C["ink"],
+                  fontweight="bold" if sg else "normal")
+            elif kind == "subtotal":
+                yc = y - h / 2
+                dia(mx(lb), mx(e), mx(ub), yc, .13, C["sub"])
+                T(LX + ind, yc, "Subtotal", fontsize=15, fontweight="bold", color=C["dark"])
+                if extra:
+                    T(LX + 1.75, yc, extra, fontsize=12.5, color=C["grey"])
+                T(VX, yc, f"{_m(e)} ({_m(lb)}, {_m(ub)})", fontsize=15, fontweight="bold", color=C["dark"])
+            y -= h
+        ybot = y - .1
+        HL(LX, RULE_R, ybot, lw=.9, c=C["ink"])
+        ypi = ybot - .3
+        if pooled is not None:
+            yp = ybot - .4
+            dia(mx(pooled.ci_lb), mx(pooled.mu), mx(pooled.ci_ub), yp, .17, C["acc"])
+            T(LX, yp + .07, opts.pooled_label or "Pooled effect", fontsize=18, fontweight="bold", color=C["acc"])
+            if opts.model_label:
+                T(LX, yp - .3, opts.model_label, fontsize=12.5, color=C["grey"])
+            T(VX, yp + .07, f"{_m(pooled.mu)} ({_m(pooled.ci_lb)}, {_m(pooled.ci_ub)})", fontsize=16,
+              fontweight="bold", color=C["acc"])
+            ypi = yp - .3
+            if show_pi:
+                T(VX, yp - .3, f"95% PI {_m(pooled.pi_lb)} to {_m(pooled.pi_ub)}", fontsize=13.5, color=C["ink"])
+                ypi = yp - .62
+                a.add_patch(Rectangle((mx(pooled.pi_lb), ypi - .045), mx(pooled.pi_ub) - mx(pooled.pi_lb), .09,
+                                      color=C["pi"], lw=0, zorder=3))
+        if lo < 0 < hi:
+            a.plot([mx(0)] * 2, [ytop + .1, ypi - .15], color=C["zero"], lw=.9, ls=(0, (3, 2)), zorder=1)
+        if opts.ref_line is not None:
+            a.plot([mx(opts.ref_line)] * 2, [ytop + .1, ypi - .15], color=C["acc"], lw=1.1, zorder=1)
+        ya = ypi - .33
+        a.plot([mx(ticks[0]) - .1, mx(ticks[-1]) + .1], [ya, ya], color=C["ink"], lw=.9)
+        for t in ticks:
+            a.plot([mx(t)] * 2, [ya - .06, ya], color=C["ink"], lw=.9)
+            T(mx(t), ya - .24, f"{t:g}".replace("-", "−"), fontsize=14.5, color=C["ink"], ha="center")
+        T((PX0 + PX1) / 2, ya - .58, opts.effect_label, fontsize=15, color=C["ink"], ha="center")
+        if strip:
+            HL(LX, RULE_R, ya - .88)
+            ys = ya - 1.3; cw = (RULE_R - LX) / len(strip)
+            for i, (big, small) in enumerate(strip):
+                cx = LX + cw * (i + .5)
+                T(cx, ys, big, fontsize=19, fontweight="bold", color=C["ink"], ha="center")
+                T(cx, ys - .45, small, fontsize=13.5, color=C["grey"], ha="center")
+                if i:
+                    a.plot([LX + cw * i] * 2, [ys - .5, ys + .35], color="#cfd5dd", lw=.8)
+
+        yl = Hy
+        if pooled is not None:
+            head(yl, "Overall effect")
+            T(X0, yl - .625, f"{opts.effect_label} = {_m(pooled.mu)}", fontsize=20, fontweight="bold", color=C["acc"])
+            T(X0, yl - 1.25, f"95% CI {_m(pooled.ci_lb)} to {_m(pooled.ci_ub)}", fontsize=16, color=C["ink"])
+            if show_pi:
+                T(X0, yl - 1.635, f"95% PI {_m(pooled.pi_lb)} to {_m(pooled.pi_ub)}", fontsize=16, color=C["grey"])
+            yl -= 2.375
+        if opts.side_test:
+            head(yl, "Subgroup difference")
+            T(X0, yl - .525, opts.side_test[0], fontsize=20, fontweight="bold", color=C["acc"])
+            T(X0, yl - 1.065, opts.side_test[1], fontsize=16, color=C["grey"])
+            yl -= 1.8
+        if opts.legend_mode != "none":
+            head(yl, "Legend")
+            items = [("sig", "Significant"), ("ns", "Not significant")]
+            items += [("sub", "Subtotal (95% CI)")] if sub else []
+            items += [("pool", f"{opts.pooled_label or 'Pooled effect'} (95% CI)")] if pooled is not None else []
+            items += [("pi", "95% prediction interval")] if show_pi else []
+            items += [("ref", "Overall estimate")] if opts.ref_line is not None else []
+            ix, tx, yy = X0 + .32, X0 + .85, yl - .05
+            for k_, lab in items:
+                yy -= .56
+                if k_ in ("sig", "ns"):
+                    c = C["sig"] if k_ == "sig" else C["ns"]
+                    a.add_patch(Rectangle((ix - .1, yy - .1), .2, .2, color=c, lw=0))
+                    a.plot([ix - .28, ix + .28], [yy] * 2, color=c, lw=1.6)
+                elif k_ in ("sub", "pool"):
+                    dia(ix - .3, ix, ix + .3, yy, .13, C["sub"] if k_ == "sub" else C["acc"])
+                elif k_ == "pi":
+                    a.add_patch(Rectangle((ix - .3, yy - .07), .6, .14, color=C["pi"], lw=0))
+                elif k_ == "ref":
+                    a.plot([ix, ix], [yy - .2, yy + .2], color=C["acc"], lw=1.4)
+                T(tx, yy, lab, fontsize=15, color=C["ink"])
+    return fig
+
+
 def render(rows, pooled: Pooled | None, opts: ForestOptions, marker: str = "sq"):
     """rows: (kind, label, est, lb, ub, extra) 목록. kind = study | header | subtotal | gap.
     pooled=None이면 pooled 행 없이 그린다. 좌표는 inch(캔버스 = 인쇄 크기)."""
+    if int(opts.style) == 3:
+        ren = {clean_label(k): clean_label(v) for k, v in (opts.rename or {}).items() if str(v).strip()}
+        rows = [(r[0], ren.get(clean_label(r[1]), clean_label(r[1])) if r[1] is not None else r[1]) + tuple(r[2:])
+                for r in rows]
+        return _render_mono(rows, pooled, opts)
     style = 1 if int(opts.style) != 2 else 2
     ren = {clean_label(k): clean_label(v) for k, v in (opts.rename or {}).items() if str(v).strip()}
     rows = [(r[0], ren.get(clean_label(r[1]), clean_label(r[1])) if r[1] is not None else r[1]) + tuple(r[2:])
@@ -611,6 +809,23 @@ def forest_figure(labels, est, lb, ub, pooled: Pooled, opts: ForestOptions):
 def subgroup_figure(groups: list[dict], pooled: Pooled, opts: ForestOptions, qm: tuple | None = None):
     """groups: [{"name", "labels", "est", "lb", "ub", "sub_est", "sub_lb", "sub_ub", "k", "n_studies"}].
     qm: (Q_M, df, p). V1/V2 subgroup forest."""
+    if int(opts.style) == 3:
+        rows = []
+        for g in groups:
+            rows.append(("header", str(g["name"]), None, None, None,
+                         f"$\\mathit{{k}}$ = {int(g['k'])} / {int(g['n_studies'])} studies"))
+            rows += forest_rows(g["labels"], g["est"], g["lb"], g["ub"])
+            rows.append(("subtotal", "Subtotal", float(g["sub_est"]), float(g["sub_lb"]), float(g["sub_ub"]),
+                         format_p(g["p"]) if g.get("p") is not None else None))
+            rows.append(("gap", "", None, None, None, None))
+        rows.pop()
+        side = None
+        if qm is not None and all(v is not None for v in qm):
+            q, dfq, pq = qm[:3]
+            stat = (f"$\\mathit{{F}}$({int(dfq)}, {int(qm[3])}) = {q:.2f}" if len(qm) > 3 and qm[3] is not None
+                    else f"$\\mathit{{Q}}_M$ = {q:.2f}, df = {int(dfq)}")
+            side = (format_p(pq), stat)
+        return render(rows, pooled, ForestOptions(**{**opts.__dict__, "side_test": side}))
     style = 1 if int(opts.style) != 2 else 2
     rows = []
     for g in groups:

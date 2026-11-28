@@ -29,10 +29,11 @@ import forest_styles as F  # noqa: E402
 import rmeta  # noqa: E402
 from metaanalysis import ForestSummary, eggers_test, pool_random_effects, trim_and_fill  # noqa: E402
 
-NAVY, BLUE, INK, GREY = F.V1_PAL["navy"], F.V1_PAL["blue"], F.V1_PAL["ink"], "#8A93A0"
-RED = F.RED_PI
-ORANGE = "#D9822B"
-LIGHT = "#EAF1FB"
+# 진단 그림 색 = mono-blue(박테리오루베린 최종): 자료 = 파랑, 강조(영향·보정·전체) = 진한 남색
+NAVY, BLUE, INK, GREY = F.MONO["sig"], F.MONO["sig"], F.MONO["ink"], F.MONO["grey"]
+RED = F.MONO["acc"]
+ORANGE = F.MONO["sub"]
+LIGHT = "#eef3f9"
 
 
 # ---------------------------------------------------------------------------
@@ -351,7 +352,7 @@ def subgroup_analysis_3level(res: dict, group_col: str, min_studies: int = 3):
         groups.append({"name": lv, "labels": part["Study"].astype(str).tolist(), "est": part["_yi"].to_numpy(),
                        "lb": part["_yi"].to_numpy() - 1.959963984540054 * se,
                        "ub": part["_yi"].to_numpy() + 1.959963984540054 * se,
-                       "sub_est": mm.beta[j], "sub_lb": mm.ci_lb[j], "sub_ub": mm.ci_ub[j],
+                       "sub_est": mm.beta[j], "sub_lb": mm.ci_lb[j], "sub_ub": mm.ci_ub[j], "p": mm.pval[j],
                        "k": len(part), "n_studies": part["Study"].nunique()})
     tbl = pd.DataFrame(rows)
     qm = (float(mod.qm), len(levels) - 1, float(mod.qm_p))
@@ -374,11 +375,11 @@ def candidate_group_columns(res: dict) -> list[str]:
 def default_settings(outcome: str) -> dict:
     t = F.short_title(outcome)
     return {"title": t, "subtitle": f"Effects of interventions on {t}", "favours": F.default_favours(outcome),
-            "style": 1, "label_mode": "plain", "ci_footnote": False, "x_limits": None, **LAYOUT_DEFAULTS}
+            "style": 3, "label_mode": "plain", "ci_footnote": False, "x_limits": None, **LAYOUT_DEFAULTS}
 
 
 # 하단부 레이아웃(모든 outcome 공통). het: i2 | i2_tau | none, overall: p | p_k | none, legend: ForestOptions.legend_mode
-LAYOUT_DEFAULTS = {"het": "i2", "overall": "p_k", "legend": "one"}
+LAYOUT_DEFAULTS = {"het": "i2_tau", "overall": "p_k", "legend": "one"}
 
 
 # 그림별 기본 제목·부제("{t}" = outcome 제목). 화면에서 그림마다 바꿀 수 있다(settings["fig_text"][kind]).
@@ -445,19 +446,48 @@ def overall_line(res: dict, mode: str = "p_k") -> str:
     return line
 
 
+def _strip(res: dict, st: dict) -> list:
+    """mono 하단 통계 칸: k · I² · τ² · p (하단부 레이아웃 설정으로 칸을 뺄 수 있다)."""
+    s, spec = res["summary"], res.get("method")
+    het, overall = st.get("het", LAYOUT_DEFAULTS["het"]), st.get("overall", LAYOUT_DEFAULTS["overall"])
+    k = int(s.k)
+    ns = int(getattr(res.get("fit"), "n_studies", k) or k)
+    cells = []
+    if overall == "p_k":
+        cells.append((f"$\\mathit{{k}}$ = {k}", f"{ns} studies"))
+    if het != "none":
+        cells.append((f"$I^2$ = {float(s.i2):.1f}%", "Heterogeneity"))
+    if het == "i2_tau" and (spec is None or spec.model != "FE"):
+        if _two_level(res):
+            cells.append((f"$\\tau^2$ = {float(s.tau2):.2f}", "Between-study"))
+        else:
+            cells.append((f"$\\tau^2_{{L3}}$ = {float(s.tau2_L3):.2f}", f"$\\tau^2_{{L2}}$ = {float(s.tau2_L2):.2f}"))
+    if overall != "none" and s.p_value is not None and np.isfinite(s.p_value):
+        cells.append((F.format_p(s.p_value), "Pooled effect"))
+    return cells
+
+
+def _model_label(res: dict) -> str:
+    spec = res.get("method")
+    if spec is None or spec.model.startswith("ML3"):
+        return "3-level RE model"
+    return "Common-effect model" if spec.model == "FE" else "Random-effects model"
+
+
 def _opts(res: dict, st: dict, **kw) -> F.ForestOptions:
     s = res["summary"]
     footer = [_het(res, st.get("het", LAYOUT_DEFAULTS["het"])), overall_line(res, st.get("overall", LAYOUT_DEFAULTS["overall"]))]
     if st.get("ci_footnote"):
         footer.append(f"95% CI: {s.ci_note}")
-    base = dict(style=int(st.get("style", 1)), title=st.get("title") or F.short_title(res["outcome"]),
+    base = dict(style=int(st.get("style", 3)), title=st.get("title") or F.short_title(res["outcome"]),
                 subtitle=st.get("subtitle"), favours=tuple(st.get("favours") or F.default_favours(res["outcome"])),
                 footer_lines=footer, x_limits=st.get("x_limits"), rename=dict(st.get("study_names") or {}),
                 effect_label=res.get("effect_label", "SMD"), legend_mode=st.get("legend", LAYOUT_DEFAULTS["legend"]),
                 fav_highlight=st.get("fav_hi"))
     spec = res.get("method")
     if spec is not None and spec.model == "FE":
-        base["pooled_label"] = "Pooled effect (common effect)"
+        if base["style"] != 3:                   # mono는 'Pooled effect' 아래에 모형 이름을 따로 적는다
+            base["pooled_label"] = "Pooled effect (common effect)"
         base["show_pi"] = False                  # 공통효과 모형에는 예측구간이 없다
     base.update(kw)
     kind = st.get("_kind")
@@ -473,7 +503,8 @@ def forest_fig(res: dict, st: dict | None = None):
     st = st or default_settings(res["outcome"])
     sub = res["sub"]
     labels = sub["study_plain"] if st.get("label_mode", "plain") == "plain" else sub["study"]
-    return F.forest_figure(labels, sub["yi"], sub["ci_lo"], sub["ci_hi"], _pooled(res), _opts(res, st))
+    return F.forest_figure(labels, sub["yi"], sub["ci_lo"], sub["ci_hi"], _pooled(res),
+                           _opts(res, st, strip=_strip(res, st), model_label=_model_label(res)))
 
 
 def subgroup_fig(res: dict, group_col: str, st: dict | None = None):
@@ -482,9 +513,9 @@ def subgroup_fig(res: dict, group_col: str, st: dict | None = None):
     if sg is None:
         return None
     lab = "intervention" if group_col == "Intervention" else group_col.replace("_", " ").lower()
-    style = int(st.get("style", 1))
+    style = int(st.get("style", 3))
     title = st.get("title") or F.short_title(res["outcome"])
-    if style == 1:
+    if style != 2:
         o = _opts(res, st, subtitle=f"Subgroup analysis by {lab}",
                   pooled_label=f"Overall effect (all studies, k = {res['fit'].k})")
     else:
@@ -538,9 +569,9 @@ def robustness_fig(res: dict, st: dict | None = None, ci_mode: str = "CR2"):
 def _style_axes(ax):
     for sp in ("top", "right"):
         ax.spines[sp].set_visible(False)
-    ax.spines["left"].set_color("#3A3F4A")
-    ax.spines["bottom"].set_color("#3A3F4A")
-    ax.tick_params(colors="#222222", labelsize=10)
+    ax.spines["left"].set_color(INK)
+    ax.spines["bottom"].set_color(INK)
+    ax.tick_params(colors=INK, labelsize=10)
 
 
 def influence_fig(res: dict, st: dict | None = None):
@@ -567,7 +598,7 @@ def influence_fig(res: dict, st: dict | None = None):
         ax.set_yticks(y)
         ax.set_yticklabels(_renamed(inf["Study"], st), fontsize=10)
         ax.set_xlabel("Studentized residual", fontsize=11)
-        ax.set_title("Studentized residuals", fontsize=11.5, loc="left", weight="bold", color=NAVY)
+        ax.set_title("Studentized residuals", fontsize=11.5, loc="left", weight="bold", color=INK)
         _style_axes(ax)
         ax = axes[1]
         cthr = float(inf["cook_threshold"].iloc[0])
@@ -577,12 +608,12 @@ def influence_fig(res: dict, st: dict | None = None):
         ax.axvline(cthr, color=GREY, lw=0.8, ls=(0, (4, 2)))
         ax.set_xlim(left=0)
         ax.set_xlabel("Cook's distance", fontsize=11)
-        ax.set_title("Cook's distance", fontsize=11.5, loc="left", weight="bold", color=NAVY)
+        ax.set_title("Cook's distance", fontsize=11.5, loc="left", weight="bold", color=INK)
         ax.tick_params(axis="y", length=0)
         _style_axes(ax)
         fig.suptitle(_tt(st, f"{title}: influence diagnostics"), x=0.01, ha="left", fontsize=F.PT_TITLE, weight="bold",
-                     color=NAVY)
-        fig.text(0.01, 0.005, "Red = influential (metafor) | dashed = ±1.96 screening reference | dotted = "
+                     color=INK)
+        fig.text(0.01, 0.005, "Dark = influential (metafor) | dashed = ±1.96 screening reference | dotted = "
                  "Bonferroni threshold | ✖ = formal Bonferroni outlier", fontsize=8.6, color="#333333",
                  ha="left", va="bottom")
         fig.subplots_adjust(left=0.24, right=0.98, top=1 - 0.55 / (0.27 * k + 1.75),
@@ -614,7 +645,7 @@ def baujat_fig(res: dict, st: dict | None = None, top_n: int = 3):
                         textcoords="offset points", xytext=(6, 4), fontsize=10, color=colors[i])
         ax.set_xlabel("Contribution to overall heterogeneity", fontsize=11)
         ax.set_ylabel("Influence on pooled estimate", fontsize=11)
-        ax.set_title(_tt(st, f"{title}: Baujat plot"), fontsize=F.PT_TITLE, loc="left", weight="bold", color=NAVY)
+        ax.set_title(_tt(st, f"{title}: Baujat plot"), fontsize=F.PT_TITLE, loc="left", weight="bold", color=INK)
         ax.grid(color="#E7EAF0", lw=0.6)
         _style_axes(ax)
         ax.set_xlim(left=0)
@@ -647,7 +678,7 @@ def gosh_fig(res: dict, st: dict | None = None):
         ax.set_ylabel("I² (%) (subset)", fontsize=11)
         n_total = 2 ** len(sd) - 1
         sub_txt = "all" if len(gt) >= n_total else f"{len(gt):,} random"
-        ax.set_title(_tt(st, f"{title}: GOSH plot"), fontsize=F.PT_TITLE, loc="left", weight="bold", color=NAVY)
+        ax.set_title(_tt(st, f"{title}: GOSH plot"), fontsize=F.PT_TITLE, loc="left", weight="bold", color=INK)
         ax.text(0.0, -0.20, f"{sub_txt} subsets of {len(sd)} studies (REML); k = 1 subsets omitted from display",
                 transform=ax.transAxes, fontsize=9, color="#333333")
         ax.legend(loc="upper right", fontsize=9, frameon=True)
@@ -690,7 +721,7 @@ def trimfill_funnel_fig(res: dict, st: dict | None = None):
         ax.set_xlabel(res.get("effect_axis", "Hedges' g"), fontsize=11)
         ax.set_ylabel("Standard error", fontsize=11)
         ax.set_title(_tt(st, f"{title}: trim-and-fill funnel plot"), fontsize=F.PT_TITLE, loc="left", weight="bold",
-                     color=NAVY)
+                     color=INK)
         _style_axes(ax)
 
         def _g(p):
@@ -735,7 +766,7 @@ def funnel_fig(res: dict, st: dict | None = None):
         ax.set_xlabel(res.get("effect_axis", "Hedges' g"), fontsize=11)
         ax.set_ylabel("Standard error", fontsize=11)
         ax.set_title(_tt(st, f"{title}: contour-enhanced funnel plot"), fontsize=F.PT_TITLE, loc="left", weight="bold",
-                     color=NAVY)
+                     color=INK)
         _style_axes(ax)
         if eg is not None and np.isfinite(eg.p_value):
             p_txt = "p < 0.001" if eg.p_value < 0.001 else f"p = {eg.p_value:.3f}"

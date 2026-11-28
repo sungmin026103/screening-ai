@@ -326,7 +326,7 @@ def _name_editor(res: dict, kind: str) -> dict:
                 ent["subtitle"] = s1 if s1 != M.FIG_SUBTITLE[kind] else ""
             ft[kind] = ent
             st_["fig_text"] = ft
-        if kind in FAV_KINDS:
+        if kind in FAV_KINDS and int(st_.get("style", 3)) != 3:   # mono 스타일에는 방향 화살표가 없다
             inc = st.radio("효과 방향", ["감소가 유익", "증가가 유익"], horizontal=True, key=f"{k}_f",
                            index=0 if tuple(st_["favours"])[0] == "Favours Intervention" else 1)
             new_dir = (("Favours Intervention", "Favours Control") if inc == "감소가 유익"
@@ -356,9 +356,9 @@ def _name_editor(res: dict, kind: str) -> dict:
     return st_
 
 
-LAYOUT_CHOICES = {"het": ("이질성 줄", {"i2": "I²만", "i2_tau": "I² + τ²", "none": "숨김"}),
-                  "overall": ("전체 효과 검정 줄", {"p_k": "p + k", "p": "p만", "none": "숨김"}),
-                  "legend": ("범례", {"one": "한 줄", "auto": "자동", "two": "두 줄", "none": "숨김"})}
+LAYOUT_CHOICES = {"het": ("하단 통계 칸: 이질성", {"i2_tau": "I² + τ²", "i2": "I²만", "none": "숨김"}),
+                  "overall": ("하단 통계 칸: k·p", {"p_k": "k + p", "p": "p만", "none": "숨김"}),
+                  "legend": ("오른쪽 범례", {"one": "표시", "none": "숨김"})}
 
 
 def _layout_editor():

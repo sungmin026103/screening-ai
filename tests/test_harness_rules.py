@@ -67,10 +67,11 @@ def test_requirements_pinned():
     assert not loose, f"requirements.txt는 정확한 버전(==)으로 고정한다(재현성): {loose}"
 
 
-def test_forest_default_is_v1():
+def test_forest_default_is_mono():
     import forest_styles as F
     import meta_sections as M
-    assert F.ForestOptions().style == 1 and M.default_settings("X")["style"] == 1, "forest plot 기본 디자인은 V1(CLAUDE.md 규칙 5)"
+    assert F.ForestOptions().style == 3 and M.default_settings("X")["style"] == 3, \
+        "forest plot 기본 디자인은 mono-blue(스타일 3, CLAUDE.md 규칙 5)"
 
 
 def test_codemap_lists_every_module():

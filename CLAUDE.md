@@ -26,7 +26,7 @@ AI(Claude·Codex 등)가 이 저장소를 고칠 때 **매번 먼저 읽는 파�
 2. **수정은 최소·정밀하게.** 요청 범위 밖의 리팩터링·기능 추가는 하지 않는다.
 3. **무료만.** 유료 API(OpenAI·Anthropic 등 SDK) 금지. LLM은 로컬 Ollama(`feasibility/llm_local.py`, CPU 기본 qwen2.5:3b, 나중에 GPU 7b)로만, 없으면 수동 모드로 떨어진다.
 4. **상용화 가능 라이선스.** AGPL(PyMuPDF/fitz 등) 금지. 의존성은 `requirements.txt`에 `==`로 고정, 시스템 패키지는 `packages.txt`.
-5. **Forest plot 디자인은 V1**(인천대 카로티노이드 파이프라인) 기본. 하단: `Heterogeneity: I²…` / `Test for overall effect: p…; k…` / 한 줄 범례. 하단 레이아웃은 화면에서 바꿀 수 있다(`meta_sections.LAYOUT_DEFAULTS`).
+5. **Forest plot 디자인은 mono-blue(스타일 3)** 기본 — 박테리오루베린 최종 `02_make_figures.py`(2026-11)와 같은 배치: 왼쪽 표(연구·CI·SMD [95% CI], 유의 = 파랑), 아래 pooled·PI·축·통계 칸(*k* · *I*² · τ² · *p*), 오른쪽 열(Overall effect / Subgroup difference / Legend). subgroup은 pooled 행·통계 칸 없이 Subtotal과 Subgroup difference만. 진단 그림도 같은 색(`forest_styles.MONO`). 하단 통계 칸은 화면에서 바꿀 수 있다(`meta_sections.LAYOUT_DEFAULTS`). V1/V2 코드는 남아 있으나 기본값이 아니다.
 6. **메타분석 화면은 figure 중심.** CI 방법 선택·연구 하나씩 빼는 실시간 탐색 같은 부가 기능은 넣지 않는다(기능이 많으면 조잡함).
 7. **Supplementary는 Table S2**(실험군·대조군 n/Mean/SD, 사용자 워드 형식)만.
 8. **고급 분석 figure**(메타회귀·dose-response 등)는 p < 0.05와 비유의를 따로 한꺼번에 저장.
