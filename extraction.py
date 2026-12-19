@@ -8,6 +8,8 @@
   - QC 제외: 필수값 누락, SD ≤ 0, N < 2
   - in vitro/세포 기록 플래그 제외, 정량값이 완전히 같은 중복 행 제거
   - 헤더가 빈 열(부위·조직·assay 등)은 Extra_1, Extra_2…로 보존하고 중복 판정에 포함
+  - 한 시트에 Outcome_domain 값이 2개 이상이면(예: muscle 시트 안의 Muscle mass / Muscle morphology)
+    domain마다 outcome을 나눈다. 메모성 값(줄바꿈·화살표·40자 초과)은 domain으로 보지 않는다.
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ import pandas as pd
 
 NUMERIC_REQ = ["Mean_treat", "SD_treat", "N_treat", "Mean_control", "SD_control", "N_control"]
 NUM = ["Species_age_wk", "Intervention_day"] + NUMERIC_REQ
-FFILL = ["Study", "Species", "Gender", "Species_age_wk", "Atrophy model", "Intervention", "Intervention_day",
+FFILL = ["Study", "Outcome_domain", "Species", "Gender", "Species_age_wk", "Atrophy model", "Intervention", "Intervention_day",
          "Unit", "N_treat", "Mean_control", "SD_control", "N_control"]
 IN_VITRO = r"3t3|c2c12|myotube|adipocyte culture|cell culture|in vitro"
 # 00_prepare_data.py에서 중복 판정에 쓰지 않던 빈 헤더 열(메모성 열)
@@ -98,12 +100,15 @@ def read_outcome_sheet(df: pd.DataFrame, outcome: str, sheet: str) -> tuple[pd.D
     n_in_vitro = int(in_vitro.sum())
     d = d[~in_vitro].copy()
 
-    key = [c for c in ["Study", "Intervention", "dose", "Unit"] + NUMERIC_REQ + extra if c in d.columns]
+    key = [c for c in ["Study", "Outcome_domain", "Outcome", "Intervention", "dose", "Unit"] + NUMERIC_REQ + extra
+           if c in d.columns]
     before = len(d)
     d = d.drop_duplicates(subset=key, keep="first").copy()
     n_dup = before - len(d)
 
     d.insert(0, "effect_id", [f"{outcome}_{i + 1:03d}" for i in range(len(d))])
+    if "Outcome" in d.columns and "Measure" not in d.columns:      # 원래 Outcome 열(세부 지표)은 Measure로 보존
+        d["Measure"] = d["Outcome"].map(_clean_text)
     d["Outcome"] = outcome
     d["source_sheet"] = sheet
     qc = {
@@ -128,7 +133,39 @@ def read_extraction_workbook(file) -> tuple[dict[str, pd.DataFrame], pd.DataFram
             name = f"{base} ({i})"
             i += 1
         d, qc = read_outcome_sheet(df, name, sheet)
-        if len(d):
-            outcomes[name] = d
-        qcs.append(qc)
+        parts = split_by_domain(d)
+        if parts is None:
+            if len(d):
+                outcomes[name] = d
+            qcs.append(qc)
+            continue
+        for dom, g in parts:
+            nm, i = dom, 2
+            while nm in outcomes:
+                nm = f"{dom} ({i})"
+                i += 1
+            g = g.assign(Outcome=nm).reset_index(drop=True)
+            g["effect_id"] = [f"{nm}_{j + 1:03d}" for j in range(len(g))]
+            outcomes[nm] = g
+            qcs.append({**qc, "Outcome": nm, "분석 effect": len(g), "연구 수": int(g["Study"].nunique())})
     return outcomes, pd.DataFrame(qcs)
+
+
+def _valid_domain(v) -> bool:
+    s = "" if pd.isna(v) else str(v).strip()
+    return bool(s) and len(s) <= 40 and not re.search(r"[\n→?]", s)
+
+
+def split_by_domain(d: pd.DataFrame):
+    """Outcome_domain이 2개 이상이면 [(domain, rows)], 아니면 None. domain 이름은 앞뒤 공백·대소문자만 맞춘다."""
+    if "Outcome_domain" not in d.columns:
+        return None
+    dom = d["Outcome_domain"].map(lambda v: str(v).strip() if _valid_domain(v) else None)
+    canon = {}
+    for v in dom.dropna():
+        canon.setdefault(v.lower(), v)
+    dom = dom.map(lambda v: canon[v.lower()] if v else None)
+    if dom.nunique() < 2:
+        return None
+    d = d.assign(Outcome_domain=dom)
+    return [(k, g) for k, g in d[dom.notna()].groupby("Outcome_domain", sort=False)]

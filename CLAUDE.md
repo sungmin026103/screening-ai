@@ -4,7 +4,7 @@ AI(Claude·Codex 등)가 이 저장소를 고칠 때 **매번 먼저 읽는 파�
 
 ## 이 프로젝트
 
-체계적 문헌고찰(SR) 전 과정을 돕는 Streamlit 앱. 문헌 가져오기·중복 제거 → PICO → **메타분석 가능성(k) 예측** → AI 스크리닝 → PDF 분석·figure 값 추출 → 메타분석 figure·Supplementary 표.
+체계적 문헌고찰(SR) 전 과정을 돕는 Streamlit 앱. 문헌 가져오기·중복 제거 → PICO → 검색식(PRESS 2015) → **메타분석 가능성(k) 예측** → AI 스크리닝 → PDF 분석·figure 값 추출 → 메타분석 figure·Supplementary 표.
 사용자는 영양·식품과학 연구자(통계는 R, 시각화는 Python). 최종 목표: 어떤 SR이든 PICO/PECO + 검색 결과만 넣으면 코드·주제별 정규식 수정 없이 작동하는 범용 도구. 불확실하면 사람 검토로 넘기고(abstain), 같은 입력·버전이면 같은 결과.
 
 ## 시작할 때
@@ -54,6 +54,8 @@ AI(Claude·Codex 등)가 이 저장소를 고칠 때 **매번 먼저 읽는 파�
 | figure 회귀(글자·위치·크기 27장, 기준 글꼴 환경 = packages.txt 설치 상태) | `tests/test_figure_golden.py` + `tests/golden/figures.json` |
 | 메타분석 방법·화면(헤드리스 앱) | `tests/app/` |
 | PDF 분석 | `tests/app/test_pdf_analyzer.py` |
+| 메타분석 탭·연구별 forest·메타회귀·방향 반전·domain 분리 | `tests/app/test_meta_tabs.py` |
+| 검색식(PRESS 2015) | `tests/test_search_builder.py` |
 | 가능성 예측 | `tests/feasibility/` |
 | 스크리닝·figure 추출 셀프테스트 | `tests/test_selftests.py`(selftest_v30/v31/v36) |
 | 핵심 통계·업로드 안전·오차 해석 | `test_ma_core.py`, `test_upload_safety.py`, `test_figure_evidence.py` |

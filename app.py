@@ -287,6 +287,7 @@ NAV_ITEMS = [
     ("dashboard", "프로젝트 개요"),
     ("import", "문헌 가져오기 · 중복 제거"),
     ("pico", "PICO 설정"),
+    ("search", "검색식 만들기 (PRESS)"),
     ("feasibility", "메타분석 가능성 예측"),
     ("screen", "AI 스크리닝"),
     ("pdf_analysis", "PDF 분석"),
@@ -1720,6 +1721,11 @@ elif nav == "meta":
 # ===========================================================================
 # 메타분석 가능성 예측 (feasibility_page.py — 검색·표본 판정·전문 확인 → outcome별 k 예측)
 # ===========================================================================
+elif nav == "search":
+    import search_page
+    search_page.render(active, pico)
+
+
 elif nav == "feasibility":
     import feasibility_page
     feasibility_page.render(active, log_activity)

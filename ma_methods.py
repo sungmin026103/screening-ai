@@ -22,6 +22,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import re
+
 import numpy as np
 import pandas as pd
 from scipy.stats import chi2, norm
@@ -32,6 +34,7 @@ import rmeta
 Z975 = 1.959963984540054
 RAW_COLS = ("Mean_treat", "SD_treat", "N_treat", "Mean_control", "SD_control", "N_control")
 UNIT_COLS = ("Unit", "Units", "unit", "units", "단위")
+ARBITRARY_UNIT = r"^(a\.?u\.?|arbitrary|fold|relative|ratio|% ?of ?control|%control|% ?control|rlu|od)\b"
 
 MEASURES = {
     "SMD": {"label": "SMD (Hedges' g)", "short": "SMD", "axis": "Hedges' g",
@@ -208,6 +211,10 @@ def diagnose(d: pd.DataFrame) -> dict:
     unit_col = next((c for c in UNIT_COLS if c in d.columns), None)
     units = sorted({str(u).strip() for u in d[unit_col].dropna() if str(u).strip()}) if unit_col else []
     out["unit_col"], out["units"] = unit_col, units
+    # 지표 이름(Measure)이 여러 개이거나 임의 단위(AU·fold·relative·%control)면 연구 간 원 단위가 같다고 볼 수 없다
+    meas = d["Measure"].dropna().astype(str).str.strip() if "Measure" in d.columns else pd.Series(dtype=str)
+    out["measures"] = sorted(set(meas[meas != ""]))
+    out["arbitrary_unit"] = bool(units) and all(re.search(ARBITRARY_UNIT, u, re.I) for u in units)
     if out["raw"]:
         m1, s1, n1, m2, s2, n2 = (_num(d, c) for c in RAW_COLS)
         both = np.r_[m1, m2]
@@ -242,14 +249,21 @@ def recommend(diag: dict) -> dict:
         reasons.append("파일에 효과크기(yi, vi)만 있어 그대로 사용합니다. 지표를 바꾸려면 Mean/SD/N 원자료가 필요합니다.")
     else:
         units = diag.get("units") or []
-        same_unit = len(units) == 1
+        same_unit = len(units) == 1 and not diag.get("arbitrary_unit") and len(diag.get("measures") or []) <= 1
         rom_ok = diag.get("all_means_positive", False)
         if same_unit:
             measure = "MD"
             reasons.append(f"모든 연구가 같은 단위({units[0]})라서 원 단위 평균차(MD)로 해석할 수 있습니다.")
         else:
             measure = "SMD"
-            if diag.get("unit_col") and len(units) > 1:
+            if diag.get("arbitrary_unit"):
+                reasons.append(f"단위({units[0]})가 임의 단위라 연구마다 기준·척도가 달라 원 단위 평균차를 비교할 수 "
+                               "없습니다 → 표준화 평균차(SMD).")
+            elif len(diag.get("measures") or []) > 1:
+                ms_ = diag["measures"]
+                reasons.append(f"서로 다른 지표 {len(ms_)}개({', '.join(ms_[:4])}{'…' if len(ms_) > 4 else ''})를 "
+                               "합치므로 표준화 평균차(SMD)가 필요합니다.")
+            elif diag.get("unit_col") and len(units) > 1:
                 reasons.append(f"단위가 {len(units)}가지({', '.join(units[:4])}{'…' if len(units) > 4 else ''})라서 "
                                "표준화 평균차(SMD)가 필요합니다.")
             elif diag.get("scale_spread", 1) > 5:

@@ -21,6 +21,7 @@ import forest_styles as F
 import ma_methods as MM
 import meta_sections as M
 import rmeta
+import advanced
 import supplementary as SUP
 from metaanalysis import guess_columns
 from projects import save_project_state
@@ -205,6 +206,18 @@ def _collect_datasets(uploads) -> tuple[list[dict], list[str]]:
     return out, errors
 
 
+def flip_direction(data: pd.DataFrame) -> pd.DataFrame:
+    """'낮을수록 좋은' 지표의 부호를 바꾼다(양수 = 중재에 유리). 원자료는 실험군과 대조군 Mean·SD·N을 통째로
+    맞바꿔 MD·SMD·lnRR과 분산이 모두 정확히 반대 부호가 되게 하고, 효과크기 표는 yi에 −1을 곱한다."""
+    d = data.copy()
+    if {"Mean_treat", "Mean_control"} <= set(d.columns):
+        for a in ("Mean", "SD", "N"):
+            d[f"{a}_treat"], d[f"{a}_control"] = data[f"{a}_control"].to_numpy(), data[f"{a}_treat"].to_numpy()
+    elif "yi" in d.columns:
+        d["yi"] = -pd.to_numeric(d["yi"], errors="coerce")
+    return d
+
+
 @st.cache_data(show_spinner=False)
 def _diagnose(key: str, data: pd.DataFrame) -> dict:
     return MM.diagnose(data)
@@ -302,7 +315,7 @@ def _pick(results, key: str) -> dict:
 # ---------------------------------------------------------------------------
 # 탭
 # ---------------------------------------------------------------------------
-STUDY_KINDS = {"forest", "subgroup", "leave1out", "influence", "baujat"}
+STUDY_KINDS = {"forest", "forest_study", "subgroup", "leave1out", "influence", "baujat"}
 FAV_KINDS = {"forest", "leave1out", "robustness", "trimfill_compare"}
 
 
@@ -313,7 +326,7 @@ def _name_editor(res: dict, kind: str) -> dict:
     st_ = _settings(res)
     k = f"ne_{kind}_{res['_key'][:8]}"
     with st.expander("✏️ 그림 안 이름 바꾸기", expanded=False):
-        if kind == "forest":
+        if kind in ("forest", "forest_study"):
             st_["title"] = st.text_input("제목", st_["title"], key=f"{k}_t").strip() or st_["title"]
             st_["subtitle"] = st.text_input("부제", st_.get("subtitle") or "", key=f"{k}_s").strip() or None
         else:
@@ -371,20 +384,63 @@ def _layout_editor():
             lay[key] = v or cur
 
 
-def _forest_tab(results):
-    res = _pick(results, "forest_outcome")
-    o = res["outcome"]
-    st_ = _name_editor(res, "forest")
-    _figure(res, "forest", st_, f"forest_{M._slug(o)}")
-    for gcol in M.candidate_group_columns(res):
-        st.markdown(f"**Subgroup · {gcol}**")
-        suffix = "" if gcol == "Intervention" else f"_{M._slug(gcol).lower()}"
-        _figure(res, "subgroup", st_, f"subgroup{suffix}_{M._slug(o)}", group_col=gcol)
+FOREST_KINDS = {"효과크기별 (effect-level)": "forest", "연구별 (study-level)": "forest_study"}
+
+
+def _subgroup_tab(results):
+    c1, c2 = st.columns([1, 2])
+    with c1:
+        res = _pick(results, "sub_outcome")
+    cols = M.candidate_group_columns(res)
+    if not cols:
+        st.info("이 outcome에는 독립 연구 ≥ 3편인 범주가 2개 이상인 열이 없어 subgroup 분석을 할 수 없습니다.")
+        return
+    gcol = c2.segmented_control("조절변수", cols, default=cols[0], key=f"sub_col_{res['_key']}",
+                                label_visibility="collapsed") or cols[0]
+    st_ = _name_editor(res, "subgroup")
+    suffix = "" if gcol == "Intervention" else f"_{M._slug(gcol).lower()}"
+    _figure(res, "subgroup", st_, f"subgroup{suffix}_{M._slug(res['outcome'])}", group_col=gcol)
+    sg = M.subgroup_analysis_3level(res, gcol)
+    if sg is not None:
+        st.dataframe(sg["table"], hide_index=True, width="stretch")
+
+
+def _regression_tab(results):
+    res = _pick(results, "reg_outcome")
+    cache = st.session_state.setdefault("_reg_cache", {})
+    if res["_key"] not in cache:
+        with st.spinner("메타회귀·용량-반응 계산 중..."):
+            out = advanced.run_regressions(res)
+            cache[res["_key"]] = [(row, None if fig is None else F.save_figure(fig, "png", 150)) for row, fig in out]
+            for _row, fig in out:
+                if fig is not None:
+                    plt.close(fig)
+    out = cache[res["_key"]]
+    tbl = pd.DataFrame([row for row, _ in out])
+    if tbl.empty:
+        st.info("수치형 조절변수(기간·나이·용량 등) 열이 없어 메타회귀를 할 수 없습니다.")
+        return
+    st.dataframe(tbl[["Analysis", "Status", "Estimate", "95% CI", "p (분류 기준)", "기준", "Detail"]],
+                 hide_index=True, width="stretch")
+    st.caption("메타회귀는 독립 연구 ≥ 10편일 때만 계산합니다(미만이면 SKIPPED). p 분류 기준은 CR2 robust 검정입니다.")
+    for row, png in out:
+        if png is not None:
+            with st.container(border=True):
+                st.image(png, width="stretch")
+    key = "zip_regression"
+    if st.button("모든 outcome의 메타회귀 그림 한 번에 받기 (p < 0.05 / 비유의 폴더 분리, PNG 600 dpi + PDF)",
+                 key=key + "_b", width="stretch"):
+        with st.spinner("만드는 중..."):
+            st.session_state[key] = advanced.build_regression_zip(results)
+    if st.session_state.get(key):
+        st.download_button("⬇ regression_figures.zip", st.session_state[key], "regression_figures.zip",
+                           "application/zip", width="stretch", key=key + "_dl", type="primary")
 
 
 SENS_KINDS = {"Leave-one-out": "leave1out", "Influence": "influence", "Baujat": "baujat", "GOSH": "gosh",
               "Robustness": "robustness"}
-TF_KINDS = {"Trim-and-fill funnel": "trimfill", "Contour-enhanced funnel": "funnel", "보정 전후 비교": "trimfill_compare"}
+TF_KINDS = {"Contour-enhanced funnel": "funnel", "Trim-and-fill funnel": "trimfill", "보정 전후 비교": "trimfill_compare",
+            "PET-PEESE": "petpeese"}
 
 
 def _kind_tab(results, kinds: dict, key: str):
@@ -465,6 +521,7 @@ def _table_s2_tab(results):
 def _method_panel(datasets: list[dict]) -> list[dict]:
     """① 분석 방법: outcome별 추천과 대안, 선택. 고른 방법으로 계산한 결과 객체 목록을 돌려준다."""
     choices = st.session_state.setdefault("meta_methods", {})        # ds key → (measure, model)
+    flips = st.session_state.setdefault("meta_flip", set())          # 부호를 바꾼 ds key
     st.subheader("① 분석 방법")
     st.caption("데이터를 보고 outcome마다 가장 적합한 효과크기와 모형을 추천했습니다. 그대로 써도 되고, 아래에서 "
                "outcome을 골라 다른 방법으로 바꿀 수 있습니다. 바꾸면 모든 그림과 표가 그 방법으로 다시 계산됩니다.")
@@ -481,7 +538,8 @@ def _method_panel(datasets: list[dict]) -> list[dict]:
         cur = MM.Spec(*choices[ds["key"]]) if ds["key"] in choices else rec["spec"]
         rows.append({"Outcome": ds["outcome"], "파일": ds["file"], "k": diag["k"], "연구 수": diag["n_studies"],
                      "추천": rec["spec"].label,
-                     "사용 중": "✓ 추천대로" if cur == rec["spec"] else f"변경: {cur.label}"})
+                     "사용 중": "✓ 추천대로" if cur == rec["spec"] else f"변경: {cur.label}",
+                     "방향": "부호 반전" if ds["key"] in flips else ""})
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
                  column_config={"k": st.column_config.NumberColumn("효과크기 수 (k)")})
 
@@ -494,6 +552,13 @@ def _method_panel(datasets: list[dict]) -> list[dict]:
             dk = ds["key"]
             diag, rec = recs[dk]
             cur = MM.Spec(*choices[dk]) if dk in choices else rec["spec"]
+            fk = f"mm_flip_{dk}"
+            st.session_state[fk] = dk in flips
+
+            def _save_flip(dk=dk, fk=fk):
+                (flips.add if st.session_state[fk] else flips.discard)(dk)
+            st.toggle("값이 낮을수록 좋은 지표 (부호를 바꿔 양수 = 중재에 유리로 맞춤)", key=fk, on_change=_save_flip,
+                      help="예: MDA·염증 지표·지방량처럼 감소가 이로운 지표. 모든 그림과 표에 적용됩니다.")
             st.markdown(f"**추천: {rec['spec'].label}**")
             for r_ in rec["reasons"]:
                 st.markdown(f"- {r_}")
@@ -553,7 +618,9 @@ def _method_panel(datasets: list[dict]) -> list[dict]:
             else:
                 diag, rec = recs[ds["key"]]
                 spec = MM.Spec(*choices[ds["key"]]) if ds["key"] in choices else rec["spec"]
-                r = _analyze(ds["key"], ds["data"], ds["outcome"], spec.measure, spec.model)
+                flip = ds["key"] in flips
+                data = flip_direction(ds["data"]) if flip else ds["data"]
+                r = _analyze(ds["key"] + ("_flip" if flip else ""), data, ds["outcome"], spec.measure, spec.model)
             results.append(r)
         except Exception as exc:
             failed.append(f"{ds['outcome']}: {exc}")
@@ -601,15 +668,21 @@ def render(active, log_activity) -> None:
 
     st.subheader("② 그림과 표")
     _layout_editor()
-    t1, t2, t3, t4 = st.tabs(["🌲 Forest plot", "🎯 Sensitivity analysis", "🔻 Trim-and-fill", "📋 Table S2"])
+    t1, t2, t3, t4, t5, t6 = st.tabs(["🌲 Forest plot", "🧩 Subgroup", "📈 메타회귀 · 용량-반응",
+                                      "🎯 민감도 분석", "🔻 출판 비뚤림", "📋 Table S2"])
     with t1:
-        _forest_tab(results)
+        _kind_tab(results, FOREST_KINDS, "forest")
         _all_zip(results, "forest", "forest plot")
     with t2:
+        _subgroup_tab(results)
+        _all_zip(results, "subgroup", "subgroup 그림")
+    with t3:
+        _regression_tab(results)
+    with t4:
         _kind_tab(results, SENS_KINDS, "sens")
         _all_zip(results, "sensitivity", "민감도 그림")
-    with t3:
+    with t5:
         _kind_tab(results, TF_KINDS, "tf")
-        _all_zip(results, "trimfill", "trim-and-fill 그림")
-    with t4:
+        _all_zip(results, "trimfill", "출판 비뚤림 그림")
+    with t6:
         _table_s2_tab(results)

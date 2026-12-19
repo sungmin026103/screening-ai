@@ -14,9 +14,16 @@ import numpy as np
 import pandas as pd
 from scipy.stats import binomtest
 
+import io
+import zipfile
+
+import matplotlib as mpl
+
+import forest_styles as F
 import rmeta
 
-C_LINE, C_BAND, C_PT, C_RED = "#1A5FC8", "#D6E2F5", "#2C3E50", "#C0392B"
+# mono-blue(forest_styles.MONO): 선 = 진한 남색, 띠 = PI 색, 점 = 자료 파랑, 보조선 = 회색
+C_LINE, C_BAND, C_PT, C_RED = F.MONO["acc"], F.MONO["pi"], F.MONO["sig"], F.MONO["sub"]
 
 
 def parse_dose(s):
@@ -53,7 +60,11 @@ def _row(analysis, outcome, status, p=np.nan, p_label="", detail="", est=np.nan,
 def _style(ax):
     for sp in ("top", "right"):
         ax.spines[sp].set_visible(False)
-    ax.grid(color="#E7E9EE", lw=0.6)
+    for sp in ("left", "bottom"):
+        ax.spines[sp].set_color(F.MONO["ink"])
+    ax.tick_params(colors=F.MONO["ink"])
+    ax.title.set_color(F.MONO["ink"])
+    ax.grid(color="#eef1f5", lw=0.6)
 
 
 def _bubble(x, g, vi, fit_pred, xlab, title, note):
@@ -64,9 +75,9 @@ def _bubble(x, g, vi, fit_pred, xlab, title, note):
         xs, p = fit_pred
         ax.fill_between(xs, p.ci_lb, p.ci_ub, color=C_BAND, zorder=1, label="95% CI (model-based)")
         ax.plot(xs, p.pred, color=C_LINE, lw=2, zorder=2, label="Meta-regression")
-    ax.axhline(0, color="#999999", ls=":", lw=1)
+    ax.axhline(0, color=F.MONO["zero"], ls=(0, (3, 2)), lw=0.9)
     ax.set_xlabel(xlab)
-    ax.set_ylabel("Hedges' g")
+    ax.set_ylabel("SMD")
     ax.set_title(title, loc="left", fontweight="bold")
     ax.legend(frameon=False, fontsize=9, loc="best")
     _style(ax)
@@ -142,7 +153,7 @@ def _pet_peese(sd, outcome, min_studies=10):
     ax.plot(peese.beta[0] + peese.beta[1] * ss ** 2, ss, color=C_RED, lw=1.8, ls="--", label=f"PEESE (limit g = {peese.beta[0]:.2f})")
     ax.axvline(0, color="#999999", ls=":", lw=1)
     ax.set_ylim(ss.max(), 0)
-    ax.set_xlabel("Hedges' g")
+    ax.set_xlabel("SMD")
     ax.set_ylabel("Standard error")
     ax.set_title(f"{outcome}: PET-PEESE (selected: {chosen})", loc="left", fontweight="bold")
     ax.legend(frameon=False, fontsize=9)
@@ -172,7 +183,7 @@ def _selection(sd, outcome, pooled_sign, min_studies=10):
     ax.axvline(0, color="#999999", ls=":", lw=1)
     ax.set_ylim(0.6, 1.4)
     ax.set_yticks([])
-    ax.set_xlabel("Hedges' g")
+    ax.set_xlabel("SMD")
     ax.set_title(f"{outcome}: selection model", loc="left", fontweight="bold")
     ax.legend(frameon=False, fontsize=9, loc="upper left", bbox_to_anchor=(1.01, 1))
     _style(ax)
@@ -215,11 +226,59 @@ def _pcurve(d, outcome):
     return _row(name, outcome, "CREATED", bt, "binomial right-skew", f"k(p<.05)={len(sig)}"), fig
 
 
+_RAW = {"Mean_treat", "SD_treat", "N_treat", "Mean_control", "SD_control", "N_control"}
+# 연속형 조절변수 이름표(열 이름에 의존하지 않고, 아는 이름만 보기 좋게)
+MOD_LABEL = {"Intervention_day": "Duration (days)", "Species_age_wk": "Age (weeks)", "Unloading_day": "Unloading (days)"}
+_NOT_MOD = _RAW | {"yi", "vi", "effect_id"}
+
+
+def continuous_moderators(d: pd.DataFrame) -> list[str]:
+    """수치형이고 값이 2개 이상인 열(측정값·식별자 제외) — 메타회귀 후보."""
+    out = []
+    for c in d.columns:
+        if c in _NOT_MOD or str(c).startswith("Note_"):
+            continue
+        v = pd.to_numeric(d[c], errors="coerce")
+        if v.notna().sum() >= 3 and v.nunique() >= 2 and (pd.api.types.is_numeric_dtype(d[c]) or v.notna().mean() > .8):
+            out.append(c)
+    return sorted(out, key=lambda c: (c not in MOD_LABEL, list(MOD_LABEL).index(c) if c in MOD_LABEL else 0, c))
+
+
+def run_regressions(res: dict) -> list[tuple[dict, "plt.Figure | None"]]:
+    """메타회귀(연속형 조절변수마다) + 용량-반응. 조건(연구 ≥ 10 등)을 못 채우면 SKIPPED 행."""
+    d, g, vi, o = res["data"], np.asarray(res["g"]), np.asarray(res["vi"]), res["outcome"]
+    jobs = [(f"Meta-regression ({MOD_LABEL.get(c, c)})",
+             (lambda c=c: _metareg_continuous(d, g, vi, c, MOD_LABEL.get(c, c), o)), True)
+            for c in continuous_moderators(d)]
+    jobs.append(("Dose-response (log2 dose, within-study centered)", lambda: _dose_response(d, g, vi, o),
+                 "dose" in d.columns))
+    return _run(jobs, o)
+
+
+def petpeese_fig(res: dict):
+    with mpl.rc_context(F.RC):
+        _row_, fig = _pet_peese(res["study_df"], res["outcome"])
+    return fig
+
+
+def _run(jobs, o):
+    out = []
+    with mpl.rc_context(F.RC):
+        for name, fn, ok in jobs:
+            if not ok:
+                out.append((_row(name, o, "SKIPPED", detail="필요한 열이 입력에 없음"), None))
+                continue
+            try:
+                out.append(fn())
+            except Exception as exc:  # 한 분석의 실패가 전체를 막지 않게
+                out.append((_row(name, o, "FAILED", detail=f"{type(exc).__name__}: {exc}"[:200]), None))
+    return out
+
+
 def run_advanced(res: dict) -> list[tuple[dict, "plt.Figure | None"]]:
     """V36: 입력 형식(원자료/효과크기/R 출력)에 따라 필요한 열이 없을 수 있으므로,
     분석별로 실행 조건을 확인하고 실패해도 다른 분석은 계속한다(SKIPPED/FAILED 행으로 기록)."""
     d, g, vi, o = res["data"], np.asarray(res["g"]), np.asarray(res["vi"]), res["outcome"]
-    raw_cols = {"Mean_treat", "SD_treat", "N_treat", "Mean_control", "SD_control", "N_control"}
     jobs = [
         ("Meta-regression (Duration (days))", lambda: _metareg_continuous(d, g, vi, "Intervention_day", "Duration (days)", o),
          "Intervention_day" in d.columns),
@@ -228,15 +287,31 @@ def run_advanced(res: dict) -> list[tuple[dict, "plt.Figure | None"]]:
         ("Dose-response (log2 dose, within-study centered)", lambda: _dose_response(d, g, vi, o), "dose" in d.columns),
         ("PET-PEESE", lambda: _pet_peese(res["study_df"], o), True),
         ("Selection model (Vevea-Hedges, p cut .025)", lambda: _selection(res["study_df"], o, res["fit"].mu), True),
-        ("p-curve (effect-level, binomial right-skew)", lambda: _pcurve(d, o), raw_cols.issubset(d.columns)),
+        ("p-curve (effect-level, binomial right-skew)", lambda: _pcurve(d, o), _RAW.issubset(d.columns)),
     ]
-    out = []
-    for name, fn, ok in jobs:
-        if not ok:
-            out.append((_row(name, o, "SKIPPED", detail="필요한 열이 입력에 없음"), None))
-            continue
-        try:
-            out.append(fn())
-        except Exception as exc:  # 한 분석의 실패가 전체를 막지 않게
-            out.append((_row(name, o, "FAILED", detail=f"{type(exc).__name__}: {exc}"[:200]), None))
-    return out
+    return _run(jobs, o)
+
+
+def build_regression_zip(results: list[dict], formats=("png", "pdf"), dpi: int = 600) -> bytes:
+    """모든 outcome의 메타회귀·용량-반응 그림을 p < 0.05(significant/)와 나머지(not_significant/)로 나눠
+    한꺼번에 저장한다(CLAUDE.md 규칙 8). 결과표 regression_results.xlsx 포함."""
+    rows = []
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for r in results:
+            for row, fig in run_regressions(r):
+                rows.append(row)
+                if fig is None:
+                    continue
+                p = row.get("p (분류 기준)")
+                folder = "significant" if p is not None and np.isfinite(p) and p < .05 else "not_significant"
+                stem = re.sub(r"[^0-9A-Za-z]+", "_", f"{row['Analysis']}_{r['outcome']}").strip("_")
+                for fmt in formats:
+                    b = io.BytesIO()
+                    fig.savefig(b, format=fmt, dpi=dpi, bbox_inches="tight")
+                    zf.writestr(f"{folder}/{stem}.{fmt}", b.getvalue())
+                plt.close(fig)
+        xb = io.BytesIO()
+        pd.DataFrame(rows).to_excel(xb, index=False)
+        zf.writestr("regression_results.xlsx", xb.getvalue())
+    return buf.getvalue()

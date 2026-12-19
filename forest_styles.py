@@ -415,7 +415,7 @@ def _render_mono(rows, pooled: Pooled | None, opts: ForestOptions):
         lo, hi = min(v), max(v)
         pad = .05 * (hi - lo or 1); lo, hi = lo - pad, hi + pad
     stp = next(s_ for s_ in (.5, 1, 2, 5, 10, 20, 50, 100) if (hi - lo) / s_ <= 5)   # 2.2 in 축에 눈금 ≤ 5개
-    ticks = [t for t in np.arange(np.ceil(lo / stp) * stp, hi + 1e-9, stp)]
+    ticks = [round(t, 6) + 0.0 for t in np.arange(np.ceil(lo / stp) * stp, hi + 1e-9, stp)]   # +0.0: −0 방지
 
     def mx(v):
         return PX0 + (float(v) - lo) / (hi - lo) * (PX1 - PX0)

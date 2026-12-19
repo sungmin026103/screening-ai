@@ -25,7 +25,7 @@ import meta_sections as M  # noqa: E402
 
 GOLDEN = ROOT / "tests" / "golden" / "figures.json"
 FIX = ROOT / "tests" / "app" / "fixtures"
-KINDS = ["forest", "leave1out", "influence", "baujat", "gosh", "robustness", "trimfill", "funnel", "trimfill_compare"]
+KINDS = ["forest", "forest_study", "leave1out", "influence", "baujat", "gosh", "robustness", "trimfill", "funnel", "trimfill_compare"]
 CASES = {"multi_SMD_ML3_CR2": ("multi", "SMD", "ML3_CR2"), "single_SMD_RE_HKSJ": ("single", "SMD", "RE_HKSJ"),
          "single_MD_FE": ("single", "MD", "FE")}
 

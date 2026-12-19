@@ -360,11 +360,24 @@ def subgroup_analysis_3level(res: dict, group_col: str, min_studies: int = 3):
     return {"table": tbl, "groups": groups, "qm": qm}
 
 
+# subgroup 후보에서 빼는 열: 식별자·수치·메모
+_NOT_GROUP = {"Study", "Outcome", "effect_id", "Unit", "Units", "단위", "source_sheet", "qc_exclusion_reason", "dose",
+              "Mean_treat", "SD_treat", "N_treat", "Mean_control", "SD_control", "N_control", "yi", "vi"}
+
+
 def candidate_group_columns(res: dict) -> list[str]:
+    """범주형 열 중 '독립 연구 ≥ 3인 범주가 2개 이상'인 것(열 이름에 의존하지 않는다). 대표 열을 앞에 둔다."""
     d = res["data"]
+    first = ["Intervention", "Species", "Gender", "Atrophy model"]
+    cols = [c for c in first if c in d.columns] + [c for c in d.columns if c not in first]
     out = []
-    for c in ("Intervention", "Species", "Gender", "Compartment", "Tissue", "Assay_level", "Atrophy model"):
-        if c in d.columns and subgroup_analysis_3level(res, c) is not None:
+    for c in cols:
+        if c in _NOT_GROUP or str(c).startswith("Note_") or pd.api.types.is_numeric_dtype(d[c]):
+            continue
+        lv = d[c].dropna().astype(str).str.strip()
+        if not 2 <= lv[lv != ""].nunique() <= 12:
+            continue
+        if subgroup_analysis_3level(res, c) is not None:
             out.append(c)
     return out
 
@@ -505,6 +518,21 @@ def forest_fig(res: dict, st: dict | None = None):
     labels = sub["study_plain"] if st.get("label_mode", "plain") == "plain" else sub["study"]
     return F.forest_figure(labels, sub["yi"], sub["ci_lo"], sub["ci_hi"], _pooled(res),
                            _opts(res, st, strip=_strip(res, st), model_label=_model_label(res)))
+
+
+def forest_study_fig(res: dict, st: dict | None = None):
+    """연구별(compact) forest: 행 = 연구 내 효과를 CS(ρ = 0.6)로 합산한 값(표시용).
+    pooled·PI·하단 통계는 효과별 forest와 같은 주 모형 값이다."""
+    st = st or default_settings(res["outcome"])
+    sd = res["study_df"].copy()
+    if len(sd) < 2:
+        return None
+    sd["_yr"] = sd["study"].map(F.year_of)
+    sd = sd.sort_values(["_yr", "study"], kind="stable")
+    lo, hi = sd["yi"] - 1.959963984540054 * sd["se"], sd["yi"] + 1.959963984540054 * sd["se"]
+    ml = _model_label(res) + " (rows: study-level)"
+    return F.forest_figure(sd["study"], sd["yi"], lo, hi, _pooled(res),
+                           _opts(res, st, strip=_strip(res, st), model_label=ml, left_header="Study"))
 
 
 def subgroup_fig(res: dict, group_col: str, st: dict | None = None):
@@ -820,16 +848,18 @@ def pubbias_table(res: dict) -> dict:
 # 6. 섹션 정의와 일괄 zip
 # ---------------------------------------------------------------------------
 SECTIONS = {
-    "forest": [("forest_V1", "01_Forest_Plots", "Forest plot"),
-               ("subgroup", "04_Subgroup_Plots", "Subgroup forest")],
+    "forest": [("forest", "01_Forest_Plots", "Forest plot (effect-level)"),
+               ("forest_study", "01_Forest_Plots/Study_Level", "Forest plot (study-level)")],
+    "subgroup": [("subgroup", "04_Subgroup_Plots", "Subgroup forest")],
     "sensitivity": [("leave1out", "05_LeaveOneOut_Plots", "Leave-one-out"),
                     ("influence", "06_Influence_Plots", "Influence diagnostics"),
                     ("baujat", "07_Baujat_Plots", "Baujat plot"),
                     ("gosh", "08_GOSH_Plots", "GOSH plot"),
                     ("robustness", "16_Robustness_Plots", "Robustness summary")],
-    "trimfill": [("trimfill", "03_TrimFill_Plots", "Trim-and-fill funnel"),
-                 ("funnel", "02_Funnel_Plots", "Contour-enhanced funnel"),
-                 ("trimfill_compare", "03_TrimFill_Plots", "Trim-and-fill comparison")],
+    "trimfill": [("funnel", "02_Funnel_Plots", "Contour-enhanced funnel"),
+                 ("trimfill", "03_TrimFill_Plots", "Trim-and-fill funnel"),
+                 ("trimfill_compare", "03_TrimFill_Plots", "Trim-and-fill comparison"),
+                 ("petpeese", "02_Funnel_Plots", "PET-PEESE")],
 }
 
 
@@ -841,6 +871,11 @@ def make_figure(kind: str, res: dict, st: dict | None = None, ci_mode: str = "CR
         return forest_fig(res, st)
     if kind == "forest":
         return forest_fig(res, st)
+    if kind == "forest_study":
+        return forest_study_fig(res, st)
+    if kind == "petpeese":
+        import advanced
+        return advanced.petpeese_fig(res)
     if kind == "subgroup":
         col = group_col or (candidate_group_columns(res) or [None])[0]
         return subgroup_fig(res, col, st) if col else None
@@ -856,6 +891,7 @@ def section_tables(results: list[dict], section: str, ci_mode: str = "CR2") -> d
     if section == "forest":
         from auto_figures import summary_row
         out["Pooled"] = pd.DataFrame([summary_row(r) for r in results])
+    elif section == "subgroup":
         sg_rows = []
         for r in results:
             for col in candidate_group_columns(r):
@@ -926,7 +962,7 @@ def build_section_zip(results: list[dict], section: str, settings: dict | None =
                             status.append({"Outcome": r["outcome"], "Figure": label, "Status": "SKIPPED",
                                            "Reason": "연구 수 부족(study-level k < 3)"})
                         else:
-                            stem = "forest" if kind.startswith("forest_") else kind
+                            stem = "forest" if kind in ("forest_V1", "forest_V2") else kind
                             fname = f"{folder}/{stem}_{slug}.{{fmt}}"
                             for fmt in formats:
                                 zf.writestr(fname.format(fmt=fmt), F.save_figure(fig, fmt, dpi))
