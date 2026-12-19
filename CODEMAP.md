@@ -12,8 +12,6 @@
 | 셀프테스트(스크립트 단독 실행도 가능) | `python selftest_v36.py`, `selftest_v31.py`, `selftest_v30.py` — pytest에서는 tests/test_selftests.py가 호출 |
 | 외부 검색 API 점검 | `python tools/smoke_apis.py` (네트워크 필요, 자동 검사에는 없음) |
 | 레거시 단독 실행 | `streamlit run ma_feasibility.py`, `streamlit run ma_feasibility_pro.py` |
-| 버전별 변경 이력 | `docs/changelog/` (README_V30~V35, RELEASE_NOTES_V30), 최신은 루트 `README_V36.txt` |
-| 설계/계획 문서 | `docs/superpowers/specs/`, `docs/superpowers/plans/` |
 
 ## app.py 내비게이션 → 모듈
 
@@ -74,7 +72,7 @@
 
 ## 메타분석 가능성 예측 (feasibility/)
 
-계획: `docs/superpowers/plans/2026-10-15-ma-feasibility-predictor.md`, 설계: `docs/superpowers/specs/2026-10-15-ma-feasibility-predictor-design.md`. 순수 파이썬 패키지(Streamlit import 없음), UI는 `feasibility_page.py` 한 파일뿐. 테스트: `python3 -m pytest -q tests/feasibility`.
+순수 파이썬 패키지(Streamlit import 없음), UI는 `feasibility_page.py` 한 파일뿐. 테스트: `python3 -m pytest -q tests/feasibility`.
 
 | 분석(기능) | 진입 파일 | 핵심 함수/클래스 | 테스트 |
 |---|---|---|---|
