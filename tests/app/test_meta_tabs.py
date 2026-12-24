@@ -125,3 +125,14 @@ def test_recommend_smd_for_mixed_measures_or_arbitrary_units():
     au = pd.DataFrame({**base, "Unit": ["AU"] * 3, "Measure": ["PGC-1α"] * 3})
     r = MM.recommend(MM.diagnose(au))
     assert r["spec"].label.startswith("SMD") and "임의 단위" in r["reasons"][0]
+
+
+def test_methods_tab_renders_full_draft(app):
+    """Methods 탭: 기존 논문 구성(PRISMA → … → Software) 전체가 나오고, 결과의 k·모형이 그대로 들어간다."""
+    assert not app.exception, app.exception
+    tab = [t for t in app.tabs if "Methods" in t.label][0]
+    text = " ".join(c.value for c in tab.code)
+    for want in ("PRISMA 2020", "SYRCLE", "Hedges' g", "prediction interval", "Leave-one-out", "trim-and-fill",
+                 "k = 28 (14 studies) for Muscle mass"):
+        assert want in text, want
+    assert "[registration number]" in text                  # 모르는 값은 빈칸

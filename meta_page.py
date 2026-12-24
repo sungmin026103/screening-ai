@@ -621,6 +621,7 @@ def _method_panel(datasets: list[dict]) -> list[dict]:
                 flip = ds["key"] in flips
                 data = flip_direction(ds["data"]) if flip else ds["data"]
                 r = _analyze(ds["key"] + ("_flip" if flip else ""), data, ds["outcome"], spec.measure, spec.model)
+                r["flipped"] = flip
             results.append(r)
         except Exception as exc:
             failed.append(f"{ds['outcome']}: {exc}")
@@ -631,6 +632,95 @@ def _method_panel(datasets: list[dict]) -> list[dict]:
             st.caption(f"{r['outcome']}: 선택한 지표로 계산할 수 없는 {r['dropped_rows']}행을 제외했습니다 "
                        "(예: lnRR에서 평균 ≤ 0).")
     return _tag(results)
+
+
+def _methods_inputs_form(saved: dict):
+    import methods_writer as MW
+    import search_builder as S
+    d = MW.MethodsInputs(**{k: v for k, v in saved.items() if k in MW.MethodsInputs.__dataclass_fields__})
+    with st.expander("빈칸 채우기 (앱이 모르는 정보)", icon=":material/edit:", expanded=not saved):
+        c1, c2 = st.columns(2)
+        d.registry = c1.selectbox("프로토콜 등록처", ["PROSPERO", "INPLASY", "OSF", ""],
+                                  index=["PROSPERO", "INPLASY", "OSF", ""].index(d.registry)
+                                  if d.registry in ("PROSPERO", "INPLASY", "OSF", "") else 0, key="mw_reg")
+        d.registration_no = c2.text_input("등록 번호", d.registration_no, key="mw_regno",
+                                          placeholder="CRD42025…")
+        dbs = list(dict.fromkeys(list(S.DBS) + ["Cochrane Library"]))
+        d.databases = st.multiselect("검색한 DB", dbs, [x for x in d.databases if x in dbs], key="mw_dbs")
+        c1, c2 = st.columns(2)
+        d.search_end = c1.text_input("최종 검색일", d.search_end, key="mw_end", placeholder="15 April 2025")
+        d.year_from = c2.text_input("출판 시작 연도 (비우면 DB 시작부터)", d.year_from, key="mw_y0")
+        c1, c2 = st.columns(2)
+        design = {"animal": "동물실험", "human": "RCT(사람)", "both": "동물 + RCT"}
+        d.design = c1.radio("포함 연구", list(design), format_func=design.get, horizontal=True,
+                            index=list(design).index(d.design), key="mw_design")
+        d.ref_manager = c2.text_input("문헌 관리 프로그램", d.ref_manager, key="mw_refm")
+        c1, c2, c3 = st.columns(3)
+        d.rob_coi = c1.checkbox("SYRCLE에 funding·COI 도메인 추가", d.rob_coi, key="mw_coi")
+        d.english_only = c2.checkbox("영어 논문만", d.english_only, key="mw_eng")
+        d.exclude_grey = c3.checkbox("회색문헌 제외", d.exclude_grey, key="mw_grey")
+        c1, c2 = st.columns(2)
+        d.digitized = c1.checkbox("그래프에서 값 추출함", d.digitized, key="mw_dig")
+        d.digitizer = c2.text_input("추출 프로그램", d.digitizer, key="mw_digt", placeholder="WebPlotDigitizer",
+                                    disabled=not d.digitized)
+        arms = {"split": "공유 대조군 n을 중재군 수로 나눔", "one_arm": "연구당 최고 용량 1개만"}
+        d.multiarm = st.radio("다중군 처리 (연구당 효과 1개 모형일 때만 문장에 들어감)", list(arms),
+                              format_func=arms.get, index=list(arms).index(d.multiarm), horizontal=True,
+                              key="mw_arm")
+        c1, c2 = st.columns(2)
+        sw = {"srstudio": "SR Studio", "r": "R (metafor)로 다시 돌림"}
+        d.software = c1.radio("분석 소프트웨어 표기", list(sw), format_func=sw.get, index=list(sw).index(d.software),
+                              horizontal=True, key="mw_sw")
+        if d.software == "r":
+            d.r_version = c2.text_input("R 버전", d.r_version, key="mw_rv", placeholder="4.5.1")
+        else:
+            d.srstudio_version = c2.text_input("SR Studio 버전", d.srstudio_version, key="mw_sv")
+    return d
+
+
+def _methods_tab(results, active):
+    """기존 논문(FSB·Foods) Methods 구성으로 전체 초안을 만든다. 앱이 모르는 값은 [빈칸]."""
+    from dataclasses import asdict
+
+    import advanced
+    import methods_writer as MW
+    import search_builder as S
+    from projects import load_pico, load_project_state
+    st.caption("PICO · 검색식 · 중복 제거 수 · 고른 효과크기와 모형 · outcome별 k · 실제로 돌린 분석을 모아 Methods를 "
+               "씁니다. 앱이 모르는 값은 [노란 빈칸]으로 남깁니다. 숫자와 분석 방법은 화면의 결과와 같습니다.")
+    saved = (load_project_state(active, "methods_inputs", {}) if active else None) or \
+        st.session_state.get("methods_inputs", {})
+    inp = _methods_inputs_form(saved)
+    st.session_state["methods_inputs"] = asdict(inp)
+    if active and asdict(inp) != saved:
+        save_project_state(active, "methods_inputs", asdict(inp))
+    pico = st.session_state.get("pico") or (load_pico(active) if active else {})
+    imp = st.session_state.get("import_stats") or (load_project_state(active, "import_stats", {}) if active else {})
+    search = (load_project_state(active, "search_builder", {}) if active else {}) or {}
+    cs = [S.Concept(c.get("name") or "Concept", c.get("role", "P"), S.lines(c.get("headings", "")),
+                    S.lines(c.get("terms", "")), c.get("explode", True)) for c in search.get("concepts") or []]
+    if any(c.terms or c.headings for c in cs):
+        search = {**search, "queries": {"PubMed": S.build_query(cs, "PubMed")}}
+    groups, mods = [], []
+    for r in results:
+        groups += [g for g in M.candidate_group_columns(r) if g not in groups]
+        if r.get("data") is not None and "Study" in r["data"].columns:
+            mods += [advanced.MOD_LABEL.get(c, c) for c in advanced.continuous_moderators(r["data"])
+                     if advanced.MOD_LABEL.get(c, c) not in mods]
+    out = MW.build_methods(inp, pico, imp, search, MW.summarize_results(results), groups, mods)
+    if out["blanks"]:
+        st.warning(f"채워야 할 빈칸 {out['blanks']}개 — 위 '빈칸 채우기'나 PICO·검색식 화면에서 채우면 사라집니다.")
+    for head, para in out["sections"]:
+        st.markdown(f"**{head}**")
+        st.code(para, language=None, wrap_lines=True)
+    with st.expander(f"References ({len(out['references'])})"):
+        st.code("\n".join(out["references"]), language=None, wrap_lines=True)
+    c1, c2 = st.columns(2)
+    c1.download_button("⬇ Methods.docx (빈칸 노란색)", MW.to_docx(out), "Methods_draft.docx",
+                       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                       width="stretch", type="primary", key="mw_docx")
+    c2.download_button("⬇ Methods.txt", MW.to_text(out).encode("utf-8"), "Methods_draft.txt", "text/plain",
+                       width="stretch", key="mw_txt")
 
 
 def render(active, log_activity) -> None:
@@ -668,8 +758,8 @@ def render(active, log_activity) -> None:
 
     st.subheader("② 그림과 표")
     _layout_editor()
-    t1, t2, t3, t4, t5, t6 = st.tabs(["🌲 Forest plot", "🧩 Subgroup", "📈 메타회귀 · 용량-반응",
-                                      "🎯 민감도 분석", "🔻 출판 비뚤림", "📋 Table S2"])
+    t1, t2, t3, t4, t5, t6, t7 = st.tabs(["🌲 Forest plot", "🧩 Subgroup", "📈 메타회귀 · 용량-반응",
+                                          "🎯 민감도 분석", "🔻 출판 비뚤림", "📋 Table S2", "📝 Methods 초안"])
     with t1:
         _kind_tab(results, FOREST_KINDS, "forest")
         _all_zip(results, "forest", "forest plot")
@@ -686,3 +776,5 @@ def render(active, log_activity) -> None:
         _all_zip(results, "trimfill", "출판 비뚤림 그림")
     with t6:
         _table_s2_tab(results)
+    with t7:
+        _methods_tab(results, active)

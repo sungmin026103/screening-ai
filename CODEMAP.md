@@ -124,7 +124,8 @@
 |---|---|---|---|
 | 검색식 만들기 + PRESS 2015 점검 (6개 DB, MeSH 조회) | search_builder.py | `build_query`, `press_check`, `numbered_lines`, `mesh_lookup`, `spelling_variants` | tests/test_search_builder.py |
 | 검색식 화면 (가능성 예측으로 보내기) | search_page.py | `render` | tests/test_search_builder.py |
-| 메타분석 탭 6개 (Forest 효과별·연구별 · Subgroup · 메타회귀 · 민감도 · 출판 비뚤림 · Table S2) | meta_page.py | `_kind_tab`, `_subgroup_tab`, `_regression_tab`, `flip_direction` | tests/app/test_meta_tabs.py |
+| 메타분석 탭 7개 (Forest 효과별·연구별 · Subgroup · 메타회귀 · 민감도 · 출판 비뚤림 · Table S2 · Methods 초안) | meta_page.py | `_kind_tab`, `_subgroup_tab`, `_regression_tab`, `flip_direction` | tests/app/test_meta_tabs.py |
 | 연구별 forest · 범주형 조절변수 자동 탐지 | meta_sections.py | `forest_study_fig`, `candidate_group_columns` | tests/app/test_meta_tabs.py |
 | 메타회귀(수치형 조절변수 자동) · 용량-반응 · PET-PEESE · 유의/비유의 zip | advanced.py | `run_regressions`, `continuous_moderators`, `petpeese_fig`, `build_regression_zip` | tests/app/test_meta_tabs.py |
 | 시트 안 Outcome_domain별 outcome 분리 | extraction.py | `split_by_domain` | tests/app/test_meta_tabs.py |
+| 논문 Methods 초안 (기존 논문 구성 · 모르는 값은 [빈칸] · docx) — 메타분석 7번째 탭 | methods_writer.py | `build_methods`, `summarize_results`, `to_docx`, `to_text`; UI `meta_page._methods_tab` | tests/test_methods_writer.py, tests/app/test_meta_tabs.py |
