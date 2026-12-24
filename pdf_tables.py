@@ -406,6 +406,8 @@ def _caption_side(pages) -> bool:
 
 
 def _build(lines, name, no, rules, six) -> Table | None:
+    if not lines:
+        return None
     plain = [" ".join(w["text"] for w in ln) for ln in lines]
     head_text = " ".join(plain[:60])
     value_re = VALUE
@@ -462,7 +464,8 @@ def _build(lines, name, no, rules, six) -> Table | None:
         labels = [s for s in labels if s not in outer]
         if not vals:
             over = [s for s in rest if s.mid >= xl and not MARKS_ONLY.fullmatch(s.text)]
-            if len(over) >= max(2, len(cols) / 2) and not any(re.fullmatch(r"[\d.,<>=\s]+", s.text) for s in over):
+            if len(over) >= max(2, len(cols) / 2) and not any(re.match(r"[<>=≤≥~\s]*[-−]?[\d.]", s.text)
+                                                               for s in over):
                 cur_headers = _headers([r], cols, rules, xl)     # 표 중간에 새 머리글
                 section, pending = _join(s.text for s in labels), []
             elif labels:
@@ -543,8 +546,13 @@ def _headers(hrows, cols, rules, xl) -> list[str]:
     parts: list[list[str]] = [[] for _ in cols]
     for k, r in enumerate(hrows):
         segs = [p for s in r if s.x1 >= xl - 2 or _overlaps_any(s, cols) for p in _split_header(s, cols)
-                if not MARKS_ONLY.fullmatch(p.text)]
+                if not MARKS_ONLY.fullmatch(p.text) and len(p.text) <= 70]           # 긴 문장은 제목의 뒷부분
         where = [_header_cols(s, cols, rules) for s in segs]
+        direct = [{i for i, c in enumerate(cols) if _overlap(c[0], c[1], s.x0, s.x1) > 0} for s in segs]
+        for j, w in enumerate(where):                            # 옆 칸에 제 머리글이 있는 열까지 차지하지 않는다
+            others = set().union(*(d for q, d in enumerate(direct) if q != j)) if len(segs) > 1 else set()
+            if len(w) > 1 and direct[j] and others & set(w):
+                where[j] = sorted(direct[j])
         if len(segs) == 1 and len(where[0]) < len(cols) and len(cols) > 2 and k + 1 < len(hrows) \
                 and abs(segs[0].mid - (cols[0][0] + cols[-1][1]) / 2) < 0.12 * (cols[-1][1] - cols[0][0]):
             low = _headers(hrows[k + 1:], cols, rules, xl)       # 표 가운데 놓인 머리글 하나('Groups')는 모든 열에

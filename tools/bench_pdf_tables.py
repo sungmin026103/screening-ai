@@ -1,4 +1,4 @@
-"""실제 공개 논문으로 표 읽기 정확도를 잰다(인터넷 필요): python tools/bench_pdf_tables.py dev|test [편수]
+"""실제 공개 논문으로 표 읽기 정확도를 잰다(인터넷 필요): python tools/bench_pdf_tables.py dev|test|final [편수]
 
 PMC 공개 논문은 같은 표가 PDF와 XML로 다 있다. XML 표를 정답으로 놓고 PDF에서 읽은 칸을 채점한다.
 dev = 고칠 때 보는 논문, test = 확인용(결과를 보고 고쳤다면 OFFSET을 옮겨 새 논문으로 바꾼다).
@@ -20,7 +20,7 @@ import pdf_tables as T  # noqa: E402
 
 QUERY = ('OPEN_ACCESS:y AND HAS_PDF:y AND (TITLE:rats OR TITLE:mice) AND (TITLE:supplementation OR TITLE:extract OR TITLE:diet) '
          'AND "mean ± SD" AND "Table 2" AND FIRST_PDATE:[2012-01-01 TO 2025-12-31]')
-OFFSET = {"dev": 0, "test": 200}
+OFFSET = {"dev": 0, "test": 200, "final": 600}
 
 
 def get(url, timeout=20):

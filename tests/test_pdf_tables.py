@@ -159,3 +159,9 @@ def test_caption_position_never_swaps_tables(below):
     ts, _ = T.find_tables(_two_tables(below))
     got = {t.name: (t.rows[0].label, t.rows[0].cells[1].mean, "SEM" in t.caption + t.notes) for t in ts}
     assert got == {"1": ("Weight 0", 12.0, False), "2": ("TG 0", 60.0, True)}
+
+
+def test_median_row_inside_a_table_is_not_a_new_header():
+    rows = [ROWS[0], ("Atria", ["0.07 (0.06–0.09)", "0.11 (0.10–0.12)", "0.10 (0.08–0.12)", "0.10 (0.09–0.11)"]), ROWS[1]]
+    t = one(make(rows))
+    assert [r.headers for r in t.rows] == [None, None] and t.rows[1].label == "Body weight"
