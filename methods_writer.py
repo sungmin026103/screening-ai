@@ -269,7 +269,8 @@ def build_methods(inp: MethodsInputs, pico: dict | None = None, import_stats: di
         sel.append(f"Titles and abstracts were screened with a large language model ({ai['model']}) run locally through "
                    f"Ollama at temperature 0. For each record the model assessed the population, the intervention and each "
                    f"exclusion criterion and returned a supporting quotation; a record was excluded only when a criterion "
-                   f"was violated and the quotation was found verbatim in the title or abstract, and all other records "
+                   f"was violated, the quotation was located in the title or abstract, and a second query reached the "
+                   f"same conclusion; all other records "
                    f"without a clear match were flagged as uncertain. Of {n('judged')} records, {n('X')} were excluded "
                    f"({n('X_ai')} by the model and {n('X_human')} by a reviewer).")
         ck = ai["check"]

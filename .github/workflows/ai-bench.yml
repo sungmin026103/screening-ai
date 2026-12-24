@@ -8,13 +8,18 @@ on:
 jobs:
   bench:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen2.5:7b", "qwen3:4b", "qwen3:8b"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: {python-version: "3.13", cache: pip}
-      - run: pip install -r requirements.txt
-      - run: curl -fsSL https://ollama.com/install.sh | sh
+      - run: pip install -q -r requirements.txt
+      - run: curl -fsSL https://ollama.com/install.sh | sh >/dev/null 2>&1
       - name: Bench
         run: |
-          for m in qwen2.5:7b qwen2.5:3b qwen2.5:1.5b; do ollama pull $m >/dev/null 2>&1; python tools/bench_ai_screening.py $m; done
+          ollama pull ${{ matrix.model }} >/dev/null 2>&1
+          python tools/bench_ai_screening.py ${{ matrix.model }}

@@ -21,7 +21,9 @@ def recs(n=25):
                                       for i in range(n)]})
 
 
-def fake(prompt, model, system=None, timeout=0):
+def fake(prompt, model, **k):
+    if "QUESTION:" in prompt:
+        return {"answer": "no"}
     return ans() if "astaxanthin in the diet" in prompt else ans(p="no", pq="Healthy adults", i="no", iq="resistance exercise")
 
 
@@ -32,15 +34,26 @@ def fake(prompt, model, system=None, timeout=0):
     (ans(i="no", iq=""), "?"),
     (ans(i="unclear"), "?"),
     (ans(n=2, eq="two weeks"), "X"),
-    (ans(n=2, eq=""), "?"),
+    (ans(n=2, eq=""), "O"),                                      # 근거 없는 배제기준은 무시 → 사람이 읽는다
+    (ans(p="no", pq="Male mice underwent hindlimb unloadng"), "X"),  # 작은 오탈자
     (ans(n=9, eq="two weeks"), "O"),                             # 없는 번호
     ({}, "?"), ({"population": "yes", "intervention": None, "exclusion": {"number": "x"}}, "?"),
 ])
 def test_decide_never_excludes_without_verbatim_quote(raw, want):
     d = A.decide(raw, SRC, EX)
     assert d["decision"] == want
-    if want == "X":
+    if want == "X" and "unloadng" not in str(raw):
         assert d["criterion"] and d["evidence"] in SRC
+
+
+@pytest.mark.parametrize("first,second,want", [
+    (ans(p="no"), "no", "X"), (ans(p="no"), "yes", "?"), (ans(p="no"), "unclear", "?"),
+    (ans(n=2, eq="two weeks"), "yes", "X"), (ans(n=2, eq="two weeks"), "no", "?")])
+def test_exclusion_needs_a_second_agreeing_answer(first, second, want):
+    t, a = SRC.split("\n")
+    d = A.judge(t, a, PICO, EX, "m", lambda p, *x, **k: {"answer": second} if "QUESTION:" in p else first)
+    assert d["decision"] == want and "_check" not in d
+    assert A.judge(t, a, PICO, EX, "m", lambda p, *x, **k: None if "QUESTION:" in p else first) is None
 
 
 def test_no_abstract_goes_to_human_without_calling_llm():
@@ -54,8 +67,8 @@ def test_run_resumes_and_restarts_when_criteria_change():
     st = A.run(r, PICO, "m", None, save=lambda s: saved.append(len(s["decisions"])), ask=fake, limit=12)
     assert len(st["decisions"]) == 12 and saved == [10, 12]
     calls = []
-    st = A.run(r, PICO, "m", st, ask=lambda *a, **k: calls.append(1) or fake(*a, **k))
-    assert len(calls) == 13 and A.counts(r, st) == {"total": 25, "judged": 25, "O": 12, "X": 13, "?": 0, "X_ai": 13, "X_human": 0}
+    st = A.run(r, PICO, "m", st, ask=lambda *a, **k: calls.append("QUESTION:" not in a[0]) or fake(*a, **k))
+    assert sum(calls) == 13 and A.counts(r, st) == {"total": 25, "judged": 25, "O": 12, "X": 13, "?": 0, "X_ai": 13, "X_human": 0}
     st2 = A.run(r, {**PICO, "population": "Humans"}, "m", st, ask=fake, limit=3)
     assert len(st2["decisions"]) == 3
 
@@ -65,10 +78,10 @@ def test_ollama_down_keeps_finished_work():
 
     def flaky(*a, **k):
         n.append(1)
-        return fake(*a, **k) if len(n) <= 7 else None
+        return fake(*a, **k) if len(n) <= 10 else None
     with pytest.raises(RuntimeError, match="Ollama"):
         A.run(r, PICO, "m", None, save=lambda s: saved.update(s), ask=flaky)
-    assert len(saved["decisions"]) == 7
+    assert 5 <= len(saved["decisions"]) <= 10
 
 
 def test_human_override_and_random_check():

@@ -77,7 +77,7 @@ def test_ai_screen_asks_to_install_when_ollama_missing(slug):
 def test_ai_results_feed_prisma_and_export(slug):
     ok = {"population": {"answer": "yes", "quote": "Mice were fed"}, "intervention": {"answer": "yes", "quote": "astaxanthin"}}
     no = {"population": {"answer": "no", "quote": "Mice were fed"}}
-    st_ = A.run(RECS, PICO, "m", None, ask=lambda p, *a, **k: ok if "TITLE: T1" in p else no)
+    st_ = A.run(RECS, PICO, "m", None, ask=lambda p, *a, **k: {"answer": "no"} if "QUESTION:" in p else ok if "TITLE: T1" in p else no)
     projects.save_project_state(slug, A.STATE_KEY, st_)
     at = _open(slug, "ai_screen")
     assert [m.value for m in at.metric] == ["1편", "1편", "1편", "0편"]

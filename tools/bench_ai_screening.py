@@ -1,6 +1,6 @@
 """AI O/X 판정을 실제 Ollama 모델로 재 본다: python tools/bench_ai_screening.py qwen2.5:7b [다른 모델 ...]
 
-직접 지어낸 가상 초록 30편(적격 12 · 부적격 18)이다. 모델·프롬프트를 비교하는 용도이고, 실제 문헌에서의 성능을 뜻하지 않는다.
+직접 지어낸 가상 초록이다. A(30편)는 프롬프트를 고칠 때 본 세트, B(20편)는 다른 주제로, 고칠 때 참고하지 않는 확인용 세트다. 모델·프롬프트를 비교하는 용도이고, 실제 문헌에서의 성능을 뜻하지 않는다.
 """
 import sys
 import time
@@ -45,22 +45,51 @@ CASES = [
     ("X", "Machine learning for satellite images", "A convolutional neural network was trained to segment crop fields from satellite images. Accuracy exceeded 92 percent."),
 ]
 
+PICO_B = {"population": "Adults with type 2 diabetes", "intervention": "Probiotics or synbiotics",
+          "exclusion_criteria": "Animal studies\nReview articles\nStudy protocols without results"}
+CASES_B = [
+    ("O", "Lactobacillus and glycemic control", "Sixty patients with type 2 diabetes were randomized to capsules containing Lactobacillus acidophilus or placebo for 12 weeks. HbA1c fell in the active arm."),
+    ("O", "Synbiotic bread in diabetic patients", "Eighty-one T2DM patients consumed synbiotic bread with Lactobacillus sporogenes and inulin for 8 weeks. Serum insulin decreased compared with control bread."),
+    ("O", "Fermented milk and inflammation", "Individuals living with non-insulin-dependent diabetes drank kefir enriched with Bifidobacterium lactis daily. C-reactive protein was unchanged."),
+    ("O", "VSL#3 as an adjunct to metformin", "Outpatients with type 2 diabetes on stable metformin received a multi-strain probiotic mixture or placebo for six months. Fasting glucose was the primary endpoint."),
+    ("O", "Gut permeability after bifidobacteria", "In a double-blind crossover trial, 30 adults with type 2 diabetes took Bifidobacterium longum. Zonulin concentrations were measured before and after each period."),
+    ("O", "Diabetic nephropathy and soy milk", "Forty subjects with type 2 diabetes and nephropathy received soy milk fermented with Lactobacillus plantarum A7 or conventional soy milk. Albuminuria improved."),
+    ("O", "Live bacteria and lipid profile", "We tested yogurt containing live Lactobacillus casei in 45 people with type 2 diabetes. Total cholesterol was reduced after six weeks."),
+    ("O", "Clostridium butyricum supplementation", "Newly diagnosed type 2 diabetic patients were given Clostridium butyricum tablets, a butyrate-producing probiotic, for 12 weeks."),
+    ("X", "Probiotics in streptozotocin-diabetic rats", "Male rats made diabetic with streptozotocin were gavaged with Lactobacillus rhamnosus for 6 weeks. Blood glucose was lower than in untreated diabetic rats."),
+    ("X", "Probiotics in gestational diabetes", "Pregnant women with gestational diabetes received probiotic capsules for 8 weeks. Fasting glucose was compared with placebo."),
+    ("X", "Probiotics for infant colic", "Breastfed infants with colic were given Lactobacillus reuteri drops. Crying time was recorded by parents for 21 days."),
+    ("X", "Empagliflozin and heart failure", "Patients with type 2 diabetes were randomized to empagliflozin or placebo. Hospitalization for heart failure was reduced."),
+    ("X", "Protocol for a probiotic trial in diabetes", "This protocol describes a planned randomized trial of a probiotic in adults with type 2 diabetes. Recruitment will begin next year and no results are available."),
+    ("X", "Probiotics and type 2 diabetes: a narrative review", "This narrative review discusses mechanisms by which probiotics may influence glucose metabolism in type 2 diabetes."),
+    ("X", "Aerobic training in type 2 diabetes", "Adults with type 2 diabetes completed 16 weeks of supervised aerobic training. Insulin sensitivity improved. Diet was not modified."),
+    ("X", "Probiotics in healthy volunteers", "Healthy young volunteers without any metabolic disease consumed Lactobacillus gasseri for four weeks. Fecal microbiota composition was analyzed."),
+    ("X", "Type 1 diabetes in children and probiotics", "Children with recent-onset type 1 diabetes received Lactobacillus rhamnosus GG for six months. C-peptide decline did not differ from placebo."),
+    ("X", "Cinnamon for glycemic control", "Patients with type 2 diabetes took cinnamon capsules or placebo for three months. HbA1c did not change."),
+    ("X", "Antibiotic resistance in poultry", "Escherichia coli isolates from broiler farms were tested for resistance to twelve antibiotics."),
+    ("X", "Retinal imaging with deep learning", "A deep learning system was trained to detect diabetic retinopathy in fundus photographs of patients with type 2 diabetes."),
+]
+SETS = {"A": (PICO, CASES), "B": (PICO_B, CASES_B)}
 
-def bench(model: str) -> dict:
-    excl, t0, rows = A.exclusion_items(PICO["exclusion_criteria"]), time.time(), []
-    for truth, title, abstract in CASES:
-        d = A.judge(title, abstract, PICO, excl, model)
+
+def bench(model: str, name: str) -> dict:
+    pico, cases = SETS[name]
+    excl, t0, rows = A.exclusion_items(pico["exclusion_criteria"]), time.time(), []
+    for truth, title, abstract in cases:
+        d = A.judge(title, abstract, pico, excl, model)
         rows.append((truth, (d or {"decision": "실패"})["decision"], title, (d or {}).get("criterion", ""), (d or {}).get("reason", "")))
     n = lambda t, p: sum(r[0] == t and r[1] == p for r in rows)  # noqa: E731
-    print(f"\n== {model}")
+    print(f"\n== {model} {name}")
     for r in rows:
         if r[0] != r[1]:
             print("  ", *r, sep=" | ")
-    return {"model": model, "적격 12편": f"O {n('O', 'O')} · ? {n('O', '?')} · 잘못 제외 {n('O', 'X')}",
-            "부적격 18편": f"X {n('X', 'X')} · ? {n('X', '?')} · 잘못 포함 {n('X', 'O')}",
-            "실패": sum(r[1] == "실패" for r in rows), "초/편": round((time.time() - t0) / len(CASES), 1)}
+    no, nx = sum(r[0] == "O" for r in rows), sum(r[0] == "X" for r in rows)
+    return {"세트": name, "model": model, f"적격 {no}편": f"O {n('O', 'O')} · ? {n('O', '?')} · 잘못 제외 {n('O', 'X')}",
+            f"부적격 {nx}편": f"X {n('X', 'X')} · ? {n('X', '?')} · 잘못 포함 {n('X', 'O')}",
+            "실패": sum(r[1] == "실패" for r in rows), "초/편": round((time.time() - t0) / len(cases), 1)}
 
 
 if __name__ == "__main__":
     for m in sys.argv[1:]:
-        print("::notice::" + " / ".join(f"{k}: {v}" for k, v in bench(m).items()), flush=True)
+        for name in SETS:
+            print("::notice::" + " / ".join(f"{k}: {v}" for k, v in bench(m, name).items()), flush=True)

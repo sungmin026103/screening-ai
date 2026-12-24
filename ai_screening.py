@@ -1,7 +1,7 @@
 """AI O/X 판정 (로컬 Ollama LLM, 무료). 화면은 ai_screen_page.py.
 
 LLM에게 "포함이냐 제외냐"를 바로 묻지 않는다. 기준(대상·중재·배제기준)별로 답과 원문 인용을 받고, 판정은 코드가 정한다.
-- X: 대상이나 중재가 맞지 않거나 배제기준에 해당하고, 그 근거 문장이 제목·초록에 글자 그대로 있을 때만
+- X: 대상이나 중재가 맞지 않거나 배제기준에 해당하고, 그 근거 문장이 제목·초록에 실제로 있고, 다시 물어도 같은 답일 때만
 - O: 대상과 중재가 모두 맞고 배제기준에 걸리지 않을 때
 - ?: 나머지 전부(초록 없음·애매함·인용이 원문에 없음) → 사람이 확인
 대조군·결과지표가 초록에 안 보이는 것은 제외 사유로 쓰지 않는다(초록에 안 적는 논문이 많아 적격 문헌을 놓친다).
@@ -20,7 +20,7 @@ import pandas as pd
 from feasibility import llm_local as LL
 from ma_core import normalize
 
-PROMPT_VERSION = "2026-12-a"
+PROMPT_VERSION = "2026-12-b"
 STATE_KEY = "ai_screen"
 SAVE_EVERY = 10
 MAX_FAILS = 5
@@ -32,67 +32,129 @@ def exclusion_items(text: str) -> list[str]:
     return [x for x in (ln.strip(" -•\t") for ln in str(text or "").splitlines()) if x]
 
 
+ANSWER = {"type": "string", "enum": ["yes", "no", "unclear"]}
+
+
+def _schema(props: dict) -> dict:
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
+def _screen_schema(n_excl: int) -> dict:
+    # 순서가 중요하다: 원문을 먼저 베끼고(quote) 그다음 맞는지 답하게 한다
+    text = {"type": "string"}
+    return _schema({"population": _schema({"quote": text, "studied": text, "answer": ANSWER}),
+                    "intervention": _schema({"quote": text, "studied": text, "answer": ANSWER}),
+                    "exclusion": _schema({"number": {"type": "integer", "enum": list(range(n_excl + 1))}, "quote": text})})
+
+
+CONFIRM_SCHEMA = _schema({"studied": {"type": "string"}, "why_it_could_match": {"type": "string"}, "answer": ANSWER})
+
+
 def build_prompt(title: str, abstract: str, pico: dict, exclusions: list[str]) -> str:
     ex = "\n".join(f"{i}. {e}" for i, e in enumerate(exclusions, 1)) or "(none)"
     return (
-        "Check this record against each criterion of a systematic review.\n"
+        f"TITLE: {title}\nABSTRACT: {abstract}\n\n"
+        "Compare this record with a systematic review.\n"
         f"POPULATION wanted: {pico.get('population', '')}\n"
         f"INTERVENTION wanted: {pico.get('intervention', '')}\n"
         f"EXCLUSION criteria:\n{ex}\n\n"
-        f"TITLE: {title}\nABSTRACT: {abstract}\n\n"
-        "Reply with this JSON only:\n"
-        '{"population": {"studied": "what was studied", "answer": "yes|no|unclear", "quote": ""}, '
-        '"intervention": {"studied": "what was given", "answer": "yes|no|unclear", "quote": ""}, '
-        '"exclusion": {"number": 0, "quote": ""}}\n'
-        "Rules: answer 'yes' if it matches or is a specific example of what is wanted; 'no' only if the record clearly "
-        "studies something else; otherwise 'unclear'. 'quote' is a short exact copy of words from the title or abstract "
-        "that shows it. exclusion.number is the number of the exclusion criterion that clearly applies, or 0."
+        "Fill in the JSON in this order.\n"
+        "population.quote: copy the exact words of the TITLE or ABSTRACT that say who or what was studied and under which "
+        "condition. Never leave it empty and never copy the wanted criteria.\n"
+        "population.studied: the studied population in a few words.\n"
+        "population.answer: 'yes' if it is, or is a specific example of, the wanted population; 'no' if it is a different "
+        "one or the required condition is absent; 'unclear' if the text does not tell.\n"
+        "intervention.quote: copy the exact words that say what was given, applied or examined. Never leave it empty.\n"
+        "intervention.studied: what was given, or 'none'.\n"
+        "intervention.answer: same rule for the wanted intervention; 'no' if none was given or it is a different kind.\n"
+        "exclusion.number: the number of the one exclusion criterion that clearly applies, or 0 if none applies.\n"
+        "exclusion.quote: the exact words that show it, or empty."
     )
+
+
+def confirm_prompt(title: str, abstract: str, claim: str) -> str:
+    return (
+        f"TITLE: {title}\nABSTRACT: {abstract}\n\n{claim}\n"
+        "studied: say what the record actually reports about this in a few words.\n"
+        "why_it_could_match: give the best argument that the answer is yes; synonyms and specific examples count.\n"
+        "answer: 'yes', 'no' or 'unclear'. Say 'no' only if the argument clearly fails."
+    )
+
+
+def find_quote(quote: str, source: str) -> str:
+    """원문에 있는 문장 조각을 돌려준다. 띄어쓰기·대소문자·문장부호 차이와 아주 작은 오탈자만 봐준다."""
+    from rapidfuzz import fuzz
+    q = str(quote or "").strip().strip("\"'“”. ")
+    if len(q) < 4:
+        return ""
+    if normalize(q) in normalize(source):
+        return q
+    if len(q) < 15:
+        return ""
+    m = fuzz.partial_ratio_alignment(q.lower(), source.lower(), score_cutoff=92)
+    return source[m.dest_start:m.dest_end].strip() if m else ""
 
 
 def decide(raw: dict, source: str, exclusions: list[str]) -> dict:
     """LLM 답 → 판정. 근거 인용이 원문에 없으면 제외하지 않는다."""
-    src = normalize(source)
-
     def part(name):
         v = raw.get(name)
         return v if isinstance(v, dict) else {}
-
-    def quoted(v):
-        q = str(v.get("quote") or "").strip()
-        return q if len(q) >= 4 and normalize(q) in src else ""
 
     ans = {n: str(part(n).get("answer", "")).strip().lower() for n in CRITERIA}
     unproven = ""
     for name, label in CRITERIA.items():
         if ans[name] == "no":
-            if quoted(part(name)):
+            ev = find_quote(part(name).get("quote"), source)
+            if ev:
                 return {"decision": "X", "criterion": label, "reason": str(part(name).get("studied") or "")[:200],
-                        "evidence": quoted(part(name))}
+                        "evidence": ev, "_check": name}
             unproven = f"{label} 가능성(근거 문장을 확인하지 못함)"
     try:
         num = int(part("exclusion").get("number") or 0)
     except (TypeError, ValueError):
         num = 0
     if 1 <= num <= len(exclusions):
-        if quoted(part("exclusion")):
-            return {"decision": "X", "criterion": f"배제기준 {num}", "reason": exclusions[num - 1][:200],
-                    "evidence": quoted(part("exclusion"))}
-        unproven = unproven or f"배제기준 {num} 가능성(근거 문장을 확인하지 못함)"
+        ev = find_quote(part("exclusion").get("quote"), source)
+        if ev:
+            return {"decision": "X", "criterion": f"배제기준 {num}", "reason": exclusions[num - 1][:200], "evidence": ev,
+                    "_check": num}
+        # 근거를 못 댄 배제기준은 무시한다: P·I가 맞으면 O로 남아 사람이 읽는다
     if not unproven and all(a == "yes" for a in ans.values()):
         return {"decision": "O", "criterion": "", "reason": str(part("intervention").get("studied") or "")[:200],
-                "evidence": quoted(part("intervention")) or quoted(part("population"))}
+                "evidence": find_quote(part("intervention").get("quote"), source)
+                or find_quote(part("population").get("quote"), source)}
     return {"decision": "?", "criterion": "", "reason": unproven or "제목·초록만으로 판단하기 어려움", "evidence": ""}
 
 
 def judge(title, abstract, pico: dict, exclusions: list[str], model: str, ask=None) -> dict | None:
-    """한 편 판정. LLM이 응답하지 않으면 None(저장하지 않고 다음에 다시)."""
+    """한 편 판정. 제외(X)는 반대쪽에서 한 번 더 물어 같은 답일 때만 확정한다.
+    LLM이 응답하지 않으면 None(저장하지 않고 다음에 다시)."""
     title, abstract = _s(title), _s(abstract)
     if len(abstract) < 40:
         return {"decision": "?", "criterion": "", "reason": "초록 없음", "evidence": ""}
     ask = ask or LL.ollama_judge
-    raw = ask(build_prompt(title, abstract, pico, exclusions), model, system=SYSTEM, timeout=300)
-    return None if raw is None else decide(raw, f"{title}\n{abstract}", exclusions)
+    raw = ask(build_prompt(title, abstract, pico, exclusions), model, system=SYSTEM, timeout=300,
+              fmt=_screen_schema(len(exclusions)))
+    if raw is None:
+        return None
+    d = decide(raw, f"{title}\n{abstract}", exclusions)
+    check = d.pop("_check", None)
+    if d["decision"] != "X":
+        return d
+    if isinstance(check, int):
+        claim, keep = f"QUESTION: Does this exclusion criterion apply to the record? Criterion: {exclusions[check - 1]}", "yes"
+        claim += "\n(yes = it applies, no = it does not apply)"
+    else:
+        claim, keep = (f"QUESTION: Does the {check} of this record match, or is it a specific example of, what a review wants? "
+                       f"Wanted {check}: {pico.get(check, '')}"), "no"
+    again = ask(confirm_prompt(title, abstract, claim), model, system=SYSTEM, timeout=300, fmt=CONFIRM_SCHEMA)
+    if again is None:
+        return None
+    if str(again.get("answer", "")).strip().lower() == keep:
+        return d
+    return {"decision": "?", "criterion": "", "reason": f"두 번 물었을 때 답이 달랐음: {d['criterion']} ({d['reason']})"[:200],
+            "evidence": d["evidence"]}
 
 
 def _s(v) -> str:
