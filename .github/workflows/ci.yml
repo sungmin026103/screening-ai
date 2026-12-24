@@ -15,7 +15,7 @@ jobs:
       - name: System packages (packages.txt)
         run: sudo apt-get update && sudo apt-get install -y $(grep -v '^#' packages.txt)
       - name: Python packages
-        run: pip install -r requirements.txt pytest==9.1.1
+        run: pip install -r requirements.txt pytest==9.1.1 reportlab==5.0.1
       - name: Verify (tests + figure previews)
         shell: bash
         run: |
