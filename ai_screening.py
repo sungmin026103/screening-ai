@@ -20,7 +20,7 @@ import pandas as pd
 from feasibility import llm_local as LL
 from ma_core import normalize
 
-PROMPT_VERSION = "2026-12-d"
+PROMPT_VERSION = "2026-12-e"
 STATE_KEY = "ai_screen"
 SAVE_EVERY = 10
 MAX_FAILS = 5
@@ -54,8 +54,9 @@ CONFIRM_SCHEMA = _schema({"quote": {"type": "string"}, "studied": {"type": "stri
 def build_prompt(title: str, abstract: str, pico: dict, exclusions: list[str]) -> str:
     ex = "\n".join(f"{i}. {e}" for i, e in enumerate(exclusions, 1)) or "(none)"
     return (
-        # 기준을 앞에, 문헌을 뒤에: 앞부분이 같으면 Ollama가 다시 읽지 않아 빨라진다
-        "Compare the record at the end with a systematic review.\n"
+        # 문헌을 앞에 둔다. 뒤에 두면(2026-12-d) 적격 문헌 12편 중 3편을 잘못 제외했다(tools/bench_ai_screening.py 세트 A)
+        f"TITLE: {title}\nABSTRACT: {abstract}\n\n"
+        "Compare this record with a systematic review.\n"
         f"POPULATION wanted: {pico.get('population', '')}\n"
         f"INTERVENTION wanted: {pico.get('intervention', '')}\n"
         f"EXCLUSION criteria:\n{ex}\n\n"
@@ -70,8 +71,7 @@ def build_prompt(title: str, abstract: str, pico: dict, exclusions: list[str]) -
         "intervention.answer: same rule for the wanted intervention; 'no' if none was given or it is a different kind.\n"
         "exclusions: one entry per exclusion criterion, in order. quote: the exact words that show what kind of study or "
         "treatment this is with regard to that criterion. applies: 'yes' only if the criterion clearly describes this "
-        "record, otherwise 'no'.\n\n"
-        f"TITLE: {title}\nABSTRACT: {abstract}"
+        "record, otherwise 'no'."
     )
 
 
