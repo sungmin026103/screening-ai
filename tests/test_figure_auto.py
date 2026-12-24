@@ -55,6 +55,19 @@ def test_decimal_axis_is_not_read_ten_times_too_big():
     assert [i.mean for i in r.items] == pytest.approx([.8, 1.1, .4], abs=.02) and all(i.sure for i in r.items)
 
 
+def test_cropped_graph_is_not_sure():
+    from PIL import Image
+    im = Image.open(io.BytesIO(bars(top=20)))
+    b = io.BytesIO()
+    im.crop((0, 45, im.width, im.height)).save(b, "PNG")         # 가장 높은 막대의 cap이 잘린다
+    r = FA.analyze(b.getvalue(), (0.0, 15.0, False))
+    assert r.items and not any(i.sure for i in r.items) and any("잘렸을" in m for m in r.messages)
+
+
+def test_no_room_for_numbers_left_of_the_axis():
+    assert FA._tick_label(np.full((60, 90), 255.), 30, 0, 25) is None
+
+
 def test_two_labels_are_not_enough_to_be_sure():
     ax = FA.Axis(x0=10, x1=12, top=0, bottom=100, base=100, base_bottom=101, right=200)
     ax.ticks, ax.own, msgs = [0., 50., 100.], [0., 50.], []

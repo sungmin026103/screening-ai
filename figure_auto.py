@@ -279,6 +279,8 @@ def _ocr_labels(im: Image.Image, ax: Axis, msgs: list) -> list:
 def _tick_label(gray, y: float, right: int, half: float):
     """눈금 하나의 숫자 → (값, 원문) 또는 None. 소수점은 OCR이 자주 빠뜨려 1.5가 15가 되므로 점 모양으로 직접 찾는다."""
     from scipy import ndimage
+    if right < 4:                                                     # 축 왼쪽이 잘려 숫자가 없는 그림
+        return None
     y0, y1 = max(0, int(y - half)), min(gray.shape[0], int(y + half) + 1)
     ink = gray[y0:y1, :right] < 150
     lab, n = ndimage.label(ink, structure=np.ones((3, 3), bool))
@@ -1026,6 +1028,10 @@ def analyze(data: bytes, manual_range: tuple | None = None) -> Result:
             it.mean = ax.value(it.top)
             if it.err is not None:
                 it.error = abs(ax.value(it.err) - it.mean)
+    if any(it.kind == "bar" and min(it.top, it.top if it.err is None else it.err) <= 8 for it in items):
+        for it in items:
+            it.sure = False
+        msgs.append("막대나 오차 막대가 그림 위쪽 끝에 닿습니다. 그래프가 잘렸을 수 있습니다. 캡처해서 「Figure 값 추출」에 올리세요.")
     if getattr(ax, "doubt", False):
         for it in items:
             it.sure = False
