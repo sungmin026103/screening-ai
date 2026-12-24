@@ -53,6 +53,8 @@ $py = "$inst\python\python.exe"
 $old = $env:PATH; $env:PATH = "$inst\tesseract;$old"; $env:TESSDATA_PREFIX = "$inst\tesseract\tessdata"
 $env:PYTHONPATH = "$env:RUNNER_TEMP\pt"; $env:PYTHONUTF8 = "1"
 Push-Location $t
+$ocr = & $py -c "import io,re,pypdfium2 as f,pytesseract as t; im=f.PdfDocument('tests/app/fixtures/two_col.pdf')[0].render(scale=200/72).to_pil().convert('L'); b=io.BytesIO(); im.save(b,format='PDF',resolution=200); import pdf_analyzer as P; print(t.get_tesseract_version(), ascii(P._ocr_pages(b.getvalue())[0][:300]))"
+Write-Host "::notice::OCR $ocr"
 & $py -m pytest -q -p no:warnings -rfE --ignore=tests/test_harness_rules.py --ignore=tests/test_figure_golden.py 2>&1 | Tee-Object "$env:RUNNER_TEMP\pt.log"
 $code = $LASTEXITCODE; Pop-Location
 Select-String "$env:RUNNER_TEMP\pt.log" -Pattern "^(FAILED|ERROR) |^E  " | Select-Object -First 40 | ForEach-Object { Write-Host "::error::$($_.Line)" }
