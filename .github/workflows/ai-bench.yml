@@ -1,0 +1,20 @@
+# AI O/X 판정 프롬프트를 바꿀 때마다 실제 모델(Ollama)로 가상 초록 30편을 판정해 본다. 결과는 Annotations에 나온다.
+name: ai-bench
+on:
+  push:
+    branches: [main]
+    paths: [ai_screening.py, tools/bench_ai_screening.py, .github/workflows/ai-bench.yml]
+  workflow_dispatch:
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13", cache: pip}
+      - run: pip install -r requirements.txt
+      - run: curl -fsSL https://ollama.com/install.sh | sh
+      - name: Bench
+        run: |
+          for m in qwen2.5:7b qwen2.5:3b qwen2.5:1.5b; do ollama pull $m >/dev/null 2>&1; python tools/bench_ai_screening.py $m; done

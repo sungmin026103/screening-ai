@@ -13,3 +13,4 @@ textColor = "#E6EEEC"
 
 [server]
 maxUploadSize = 500
+enableStaticServing = true

@@ -57,6 +57,9 @@ AI(Claude·Codex 등)가 이 저장소를 고칠 때 **매번 먼저 읽는 파�
 | 메타분석 탭·연구별 forest·메타회귀·방향 반전·domain 분리 | `tests/app/test_meta_tabs.py` |
 | 검색식(PRESS 2015) | `tests/test_search_builder.py` |
 | Methods 초안 | `tests/test_methods_writer.py` |
+| AI O/X 판정 | `tests/test_ai_screening.py` (실제 모델 정확도: `tools/bench_ai_screening.py`, GitHub Actions `ai-bench`) |
+| PRISMA·휴지통·백업·글꼴 | `tests/test_prisma_export.py` |
+| 주소·메뉴·내보내기 | `tests/app/test_site_features.py` |
 | 가능성 예측 | `tests/feasibility/` |
 | 스크리닝·figure 추출 셀프테스트 | `tests/test_selftests.py`(selftest_v30/v31/v36) |
 | 핵심 통계·업로드 안전·오차 해석 | `test_ma_core.py`, `test_upload_safety.py`, `test_figure_evidence.py` |

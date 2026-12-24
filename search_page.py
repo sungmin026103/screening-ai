@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+from dataclasses import asdict
+
 import pandas as pd
 import streamlit as st
 
@@ -21,6 +23,11 @@ def _init(active: str | None, pico: dict) -> list[dict]:
             {"name": "Population", "role": "P", "headings": "", "terms": (pico or {}).get("population", ""), "explode": True},
             {"name": "Intervention", "role": "I", "headings": "", "terms": (pico or {}).get("intervention", ""),
              "explode": True}]
+        lim = (saved or {}).get("limits") or {}
+        for k, v in (("sb_y0", lim.get("year_from") or 0), ("sb_y1", lim.get("year_to") or 0),
+                     ("sb_eng", lim.get("english_only", False)), ("sb_hum", lim.get("exclude_human_only", False)),
+                     ("sb_not", "\n".join((saved or {}).get("exclude") or []))):
+            st.session_state[k] = v
     return st.session_state["sb_concepts"]
 
 
@@ -59,7 +66,7 @@ def render(active, pico: dict) -> None:
     cs = _init(active, pico)
 
     st.subheader("① 개념 (같은 개념 안은 OR, 개념끼리는 AND)")
-    st.caption("한 줄에 하나씩 적습니다. 여러 단어는 자동으로 따옴표로 묶고, 절단은 *(예: polyphenol*). "
+    st.caption("한 줄에 하나씩 적습니다. 여러 단어는 자동으로 따옴표로 묶고, 절단은 단어 끝에 \\*를 붙입니다(예: polyphenol\\*). "
                "결과(O) 개념은 보통 넣지 않습니다(초록에 결과가 안 적힌 문헌을 놓칩니다).")
     for i, c in enumerate(cs):
         for k, v in (("n", c["name"]), ("r", c["role"]), ("h", c["headings"]), ("t", c["terms"]), ("e", c["explode"])):
@@ -98,8 +105,8 @@ def render(active, pico: dict) -> None:
 
     with st.expander("제한·필터 (기본: 없음 — 민감도 우선)"):
         c1, c2, c3 = st.columns(3)
-        y0 = c1.number_input("시작 연도", 0, 2100, 0, key="sb_y0")
-        y1 = c2.number_input("끝 연도", 0, 2100, 0, key="sb_y1")
+        y0 = c1.number_input("시작 연도", 0, 2100, key="sb_y0")
+        y1 = c2.number_input("끝 연도", 0, 2100, key="sb_y1")
         eng = c3.toggle("영어만", key="sb_eng")
         hum = st.toggle("사람만 대상인 문헌 제외 (동물실험 SR)", key="sb_hum")
         exclude = S.lines(st.text_area("NOT으로 뺄 자유어 (선택)", key="sb_not", height=68))
@@ -107,7 +114,7 @@ def render(active, pico: dict) -> None:
     concepts = [S.Concept(c["name"] or "Concept", c["role"], S.lines(c["headings"]), S.lines(c["terms"]), c["explode"])
                 for c in cs]
     if active:
-        save_project_state(active, STATE_KEY, {"concepts": cs})
+        save_project_state(active, STATE_KEY, {"concepts": cs, "limits": asdict(limits), "exclude": exclude})
 
     st.subheader("② 검색식")
     queries = {db: S.build_query(concepts, db, limits, exclude) for db in S.DBS}

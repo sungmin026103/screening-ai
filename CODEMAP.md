@@ -130,6 +130,17 @@
 | 시트 안 Outcome_domain별 outcome 분리 | extraction.py | `split_by_domain` | tests/app/test_meta_tabs.py |
 | 논문 Methods 초안 (기존 논문 구성 · 모르는 값은 [빈칸] · docx) — 메타분석 7번째 탭 | methods_writer.py | `build_methods`, `summarize_results`, `to_docx`, `to_text`; UI `meta_page._methods_tab` | tests/test_methods_writer.py, tests/app/test_meta_tabs.py |
 
+## 사이트형 화면 (2026-12)
+
+| 기능 | 파일 | 주요 함수 | 테스트 |
+|---|---|---|---|
+| 주소·새로고침·뒤로 가기, 4단계 메뉴와 ✓ | app.py | `_sync_url`, `NAV_GROUPS`, `_nav_done`, `reset_project_session` | tests/app/test_site_features.py |
+| AI O/X 판정(로컬 LLM, 기준별 답 + 원문 근거 → 코드가 판정) | ai_screening.py, ai_screen_page.py | `build_prompt`, `decide`, `run`, `counts`, `check_stats` | tests/test_ai_screening.py; 실제 모델 정확도 `tools/bench_ai_screening.py` |
+| PRISMA 2020 흐름도 | prisma_flow.py, prisma_page.py | `compute`, `problems`, `figure`, `export` | tests/test_prisma_export.py |
+| 결과 한 번에 내보내기(zip) | export_bundle.py | `items`, `build` | tests/app/test_site_features.py |
+| 휴지통·백업 | projects.py | `delete_project`, `restore_project`, `purge_project`, `backup_project`, `restore_backup` | tests/test_prisma_export.py |
+| 내장 글꼴(OFL, 오프라인) | static/fonts/, styles.py | `CSS` | tests/test_prisma_export.py |
+
 ## Windows 설치판
 
 | 기능 | 파일 | 주요 함수 | 테스트 |

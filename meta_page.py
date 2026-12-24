@@ -678,6 +678,17 @@ def _methods_inputs_form(saved: dict):
     return d
 
 
+def _ai_summary(active) -> dict | None:
+    """AI 판정을 썼으면 Methods에 사실대로 적는다."""
+    import ai_screening as A
+    from projects import load_project_state
+    state = load_project_state(active, A.STATE_KEY) if active else None
+    recs = st.session_state.get("records")
+    if not state or not state.get("decisions") or recs is None or recs.empty:
+        return None
+    return {**A.counts(recs, state), "model": state["model"], "check": A.check_stats(state)}
+
+
 def _methods_tab(results, active):
     """기존 논문(FSB·Foods) Methods 구성으로 전체 초안을 만든다. 앱이 모르는 값은 [빈칸]."""
     from dataclasses import asdict
@@ -707,7 +718,9 @@ def _methods_tab(results, active):
         if r.get("data") is not None and "Study" in r["data"].columns:
             mods += [advanced.MOD_LABEL.get(c, c) for c in advanced.continuous_moderators(r["data"])
                      if advanced.MOD_LABEL.get(c, c) not in mods]
-    out = MW.build_methods(inp, pico, imp, search, MW.summarize_results(results), groups, mods)
+    out = MW.build_methods(inp, pico, imp, search, MW.summarize_results(results), groups, mods,
+                           _ai_summary(active))
+    st.session_state["_bundle_methods"] = MW.to_docx(out)
     if out["blanks"]:
         st.warning(f"채워야 할 빈칸 {out['blanks']}개 — 위 '빈칸 채우기'나 PICO·검색식 화면에서 채우면 사라집니다.")
     for head, para in out["sections"]:
@@ -716,11 +729,20 @@ def _methods_tab(results, active):
     with st.expander(f"References ({len(out['references'])})"):
         st.code("\n".join(out["references"]), language=None, wrap_lines=True)
     c1, c2 = st.columns(2)
-    c1.download_button("⬇ Methods.docx (빈칸 노란색)", MW.to_docx(out), "Methods_draft.docx",
+    c1.download_button("⬇ Methods.docx (빈칸 노란색)", st.session_state["_bundle_methods"], "Methods_draft.docx",
                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                        width="stretch", type="primary", key="mw_docx")
     c2.download_button("⬇ Methods.txt", MW.to_text(out).encode("utf-8"), "Methods_draft.txt", "text/plain",
                        width="stretch", key="mw_txt")
+
+
+def _keep_uploads(active, ups) -> None:
+    """올린 파일을 프로젝트에 저장해 새로고침하거나 다시 열어도 남게 한다(app.activate_project가 되돌린다)."""
+    files = [(f.name, f.type, f.getvalue()) for f in ups or []]
+    sig = hashlib.sha1(repr([(n, hashlib.sha1(d).hexdigest()) for n, _, d in files]).encode()).hexdigest()
+    if active and st.session_state.get("_meta_files_sig") != (active, sig):
+        save_project_state(active, "meta_files", files)
+        st.session_state["_meta_files_sig"] = (active, sig)
 
 
 def render(active, log_activity) -> None:
@@ -728,6 +750,7 @@ def render(active, log_activity) -> None:
          "추천하고, 고른 방법으로 forest plot, 민감도, trim-and-fill 그림과 Table S2를 만듭니다.", eyebrow="META-ANALYSIS")
     ups = st.file_uploader("데이터 추출 엑셀 / R r_outputs zip / CSV (여러 개를 한 번에 올릴 수 있습니다)",
                            type=["xlsx", "xls", "zip", "csv"], accept_multiple_files=True, key="meta_upload_v37")
+    _keep_uploads(active, ups)
     if not ups:
         empty_state("📈", "파일을 올리세요",
                     "outcome별 시트에 Study, Mean_treat, SD_treat, N_treat, Mean_control, SD_control, N_control 열이 "
@@ -747,6 +770,7 @@ def render(active, log_activity) -> None:
     if not results:
         return
 
+    st.session_state["_bundle_meta"] = {"results": results, "settings": _all_settings(results)}     # 내보내기(export_bundle.py)
     st.session_state["meta_raw"] = {"done": True, "n_outcomes": len(results)}
     if active:
         save_project_state(active, "meta_raw", st.session_state["meta_raw"])

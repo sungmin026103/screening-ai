@@ -1,0 +1,99 @@
+"""AI O/X 판정: 근거 없는 제외 금지, 이어하기, 기준 변경, 무작위 확인 상한."""
+import pandas as pd
+import pytest
+
+import ai_screening as A
+
+PICO = {"population": "Rodents with hindlimb unloading", "intervention": "Dietary supplement",
+        "exclusion_criteria": "Review articles\nIn vitro studies"}
+EX = A.exclusion_items(PICO["exclusion_criteria"])
+SRC = "Astaxanthin in mice\nMale mice underwent hindlimb unloading and received astaxanthin in the diet for two weeks."
+
+
+def ans(p="yes", i="yes", n=0, pq="hindlimb unloading", iq="received astaxanthin", eq=""):
+    return {"population": {"studied": "mice", "answer": p, "quote": pq},
+            "intervention": {"studied": "astaxanthin", "answer": i, "quote": iq}, "exclusion": {"number": n, "quote": eq}}
+
+
+def recs(n=25):
+    return pd.DataFrame({"title": [f"Study {i}" for i in range(n)], "year": ["2020"] * n, "doi": [""] * n,
+                         "abstract": [SRC if i % 2 else "Healthy adults performed resistance exercise for twelve weeks."
+                                      for i in range(n)]})
+
+
+def fake(prompt, model, system=None, timeout=0):
+    return ans() if "astaxanthin in the diet" in prompt else ans(p="no", pq="Healthy adults", i="no", iq="resistance exercise")
+
+
+@pytest.mark.parametrize("raw,want", [
+    (ans(), "O"),
+    (ans(p="no"), "X"),
+    (ans(p="no", pq="patients with cancer"), "?"),               # 원문에 없는 인용 → 제외하지 않는다
+    (ans(i="no", iq=""), "?"),
+    (ans(i="unclear"), "?"),
+    (ans(n=2, eq="two weeks"), "X"),
+    (ans(n=2, eq=""), "?"),
+    (ans(n=9, eq="two weeks"), "O"),                             # 없는 번호
+    ({}, "?"), ({"population": "yes", "intervention": None, "exclusion": {"number": "x"}}, "?"),
+])
+def test_decide_never_excludes_without_verbatim_quote(raw, want):
+    d = A.decide(raw, SRC, EX)
+    assert d["decision"] == want
+    if want == "X":
+        assert d["criterion"] and d["evidence"] in SRC
+
+
+def test_no_abstract_goes_to_human_without_calling_llm():
+    def boom(*a, **k):
+        raise AssertionError("호출하면 안 됨")
+    assert A.judge("Title", float("nan"), PICO, EX, "m", boom)["decision"] == "?"
+
+
+def test_run_resumes_and_restarts_when_criteria_change():
+    r, saved = recs(), []
+    st = A.run(r, PICO, "m", None, save=lambda s: saved.append(len(s["decisions"])), ask=fake, limit=12)
+    assert len(st["decisions"]) == 12 and saved == [10, 12]
+    calls = []
+    st = A.run(r, PICO, "m", st, ask=lambda *a, **k: calls.append(1) or fake(*a, **k))
+    assert len(calls) == 13 and A.counts(r, st) == {"total": 25, "judged": 25, "O": 12, "X": 13, "?": 0, "X_ai": 13, "X_human": 0}
+    st2 = A.run(r, {**PICO, "population": "Humans"}, "m", st, ask=fake, limit=3)
+    assert len(st2["decisions"]) == 3
+
+
+def test_ollama_down_keeps_finished_work():
+    r, n, saved = recs(), [], {}
+
+    def flaky(*a, **k):
+        n.append(1)
+        return fake(*a, **k) if len(n) <= 7 else None
+    with pytest.raises(RuntimeError, match="Ollama"):
+        A.run(r, PICO, "m", None, save=lambda s: saved.update(s), ask=flaky)
+    assert len(saved["decisions"]) == 7
+
+
+def test_human_override_and_random_check():
+    r = recs(400)
+    st = A.run(r, PICO, "m", None, ask=fake)
+    A.make_check(st, 100)
+    assert len(st["check"]) == 100 and not A.check_stats(st)["complete"]
+    first = list(st["check"])
+    A.make_check(st, 100)
+    assert st["check"] == first                                   # 같은 판정이면 같은 표본
+    for k in st["check"]:
+        st["decisions"][k]["human"] = "X"
+    s = A.check_stats(st)
+    assert s["complete"] and s["missed"] == 0 and s["upper"] == pytest.approx(1 - 0.05 ** (1 / 100))
+    st["decisions"][st["check"][0]]["human"] = "O"
+    s = A.check_stats(st)
+    assert s["missed"] == 1 and s["upper"] == pytest.approx(0.04656, abs=1e-4) and s["pool"] == 200
+    assert A.counts(r, st)["O"] == 201
+
+
+def test_methods_say_ai_screened():
+    import methods_writer as MW
+    st = A.run(recs(), PICO, "qwen2.5:7b", None, ask=fake)
+    out = MW.build_methods(MW.MethodsInputs(), PICO, ai={**A.counts(recs(), st), "model": "qwen2.5:7b", "check": A.check_stats(st)})
+    t = dict(out["sections"])["Study selection"]
+    assert "large language model (qwen2.5:7b)" in t and "13 were excluded" in t and "[result of the manual check" in t
+    assert "independently screened titles" not in t
+    assert "independently screened titles" in dict(MW.build_methods(MW.MethodsInputs(), PICO)["sections"])["Study selection"]

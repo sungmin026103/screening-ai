@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import html
 import io
 import zipfile
 
@@ -14,8 +15,8 @@ import streamlit as st
 from dedup import deduplicate_records, screening_export
 from importers import combine_uploads
 from projects import (
-    create_project, delete_project, list_projects, load_pico, load_records,
-    rename_project, save_pico, save_records, project_progress,
+    backup_project, can_restore_backup, create_project, delete_project, list_projects, list_trash, load_pico, load_records,
+    rename_project, save_pico, save_records, project_progress, purge_project, restore_backup, restore_project,
     load_project_state, save_project_state, touch_project,
 )
 from screening import (
@@ -61,6 +62,7 @@ from figure_digitizer import render_figure_digitizer
 st.set_page_config(page_title="SR Studio · 문헌 스크리닝 워크스페이스", page_icon="◈", layout="wide")
 
 import jobs
+import ai_screening
 import keepalive
 keepalive.install()      # 메뉴를 옮겨도 입력값·업로드 파일 유지
 keepalive.begin_run()
@@ -152,7 +154,10 @@ def _zip_bytes(files: dict[str, bytes]) -> bytes:
 
 PROJECT_SCOPED_STATE_KEYS = [
     "screening_result", "zero_shot_result", "training_sample", "import_stats", "pdf_extractions", "meta_raw", "meta_result", "meta_r_result",
+    "ai_screen", "prisma", "methods_inputs",
 ]
+# 프로젝트마다 따로 저장하는 화면의 입력칸: 프로젝트를 바꾸면 비워야 다른 프로젝트에 섞여 저장되지 않는다
+PROJECT_WIDGET_PREFIXES = ("sb_", "mw_", "ais_", "pr_", "ex_", "meta_upload")
 
 
 def reset_project_session() -> None:
@@ -160,8 +165,11 @@ def reset_project_session() -> None:
     for key in PROJECT_SCOPED_STATE_KEYS:
         st.session_state.pop(key, None)
     for key in ("gate_rules_edit", "gate_mode_sel", "gate_preset", "_auto_gate_cache", "fig_settings", "_v36_figcache", "_v36_adv", "supp_tables", "supp_xlsx",
-                "supp_docx", "wb_zip", "wb_adv", "_meta_logged"):
+                "supp_docx", "wb_zip", "wb_adv", "_meta_logged", "_bundle_meta", "_bundle_methods", "_bundle_zip",
+                "_s2_docx", "_s2_key", "_meta_files_sig", "_backup"):
         st.session_state.pop(key, None)
+    for prefix in PROJECT_WIDGET_PREFIXES:
+        keepalive.forget(prefix)
     st.session_state.records = pd.DataFrame()
     st.session_state.pico = {}
     st.session_state.activity_log = []
@@ -266,6 +274,9 @@ def activate_project(slug: str | None) -> None:
             value = load_project_state(slug, key)
             if value is not None:
                 st.session_state[key] = value
+        files = load_project_state(slug, "meta_files")
+        if files:                                                 # 지난번에 올린 메타분석 파일
+            st.session_state.setdefault(keepalive.FILES, {})["meta_upload_v37"] = (files, 0, True)
         touch_project(slug)
 
 
@@ -283,21 +294,56 @@ def log_activity(icon: str, title: str, detail: str = "") -> None:
 # ---------------------------------------------------------------------------
 # 프로젝트 허브 / 프로젝트 내부 내비게이션
 # ---------------------------------------------------------------------------
-NAV_ITEMS = [
-    ("dashboard", "프로젝트 개요"),
-    ("import", "문헌 가져오기 · 중복 제거"),
-    ("pico", "PICO 설정"),
-    ("search", "검색식 만들기 (PRESS)"),
-    ("feasibility", "메타분석 가능성 예측"),
-    ("screen", "AI 스크리닝"),
-    ("pdf_analysis", "PDF 분석"),
-    ("figure_digitizer", "Figure 값 추출"),
-    ("analytics", "문헌 분석"),
-    ("meta", "메타분석 Figure"),
-    ("export", "내보내기"),
+NAV_GROUPS = [
+    ("준비", [("pico", "PICO 설정"), ("search", "검색식 만들기 (PRESS)"), ("feasibility", "메타분석 가능성 예측"),
+            ("import", "문헌 가져오기 · 중복 제거")]),
+    ("선별", [("ai_screen", "AI 판정 (O/X)"), ("screen", "AI 선별 검증 (200편)"), ("analytics", "문헌 분석")]),
+    ("추출", [("pdf_analysis", "PDF 분석"), ("figure_digitizer", "Figure 값 추출")]),
+    ("분석 · 보고", [("meta", "메타분석 Figure"), ("prisma", "PRISMA 흐름도"), ("export", "내보내기")]),
 ]
+NAV_KEYS = {"dashboard"} | {k for _, items in NAV_GROUPS for k, _ in items}
 if "nav" not in st.session_state:
     st.session_state.nav = "projects"
+
+
+def _sync_url() -> None:
+    """주소(?p=프로젝트&v=화면)와 화면을 맞춘다. 새로고침·뒤로 가기·즐겨찾기로 같은 화면이 열린다.
+    주소가 마지막으로 우리가 쓴 것과 다르면 사용자가 주소를 바꾼 것이므로 주소를 따르고, 아니면 화면을 주소에 적는다."""
+    ss, url = st.session_state, (st.query_params.get("p", ""), st.query_params.get("v", ""))
+    if url != ss.get("_url", ("", "")):
+        slug, view = url
+        if slug and slug not in {p["slug"] for p in list_projects()}:
+            slug = ""
+        if (slug or None) != ss.active_project:
+            activate_project(slug or None)
+        if slug:
+            ss.nav = view if view in NAV_KEYS else "dashboard"
+    now = (ss.active_project or "", ss.nav if ss.active_project else "")
+    if now != url:
+        st.query_params.from_dict({"p": now[0], "v": now[1]} if now[0] else {})
+    ss["_url"] = now
+
+
+_sync_url()
+
+
+def _nav_done(slug: str) -> set[str]:
+    """끝난 단계(사이드바 ✓)."""
+    ss = st.session_state
+    search = load_project_state(slug, "search_builder", {}) or {}
+    ai = ss.get("ai_screen") or {}
+    return {k for k, ok in {
+        "import": not ss.records.empty,
+        "pico": any(str(v).strip() for v in (ss.pico or {}).values()),
+        "search": any(str(c.get("terms", "")).strip() for c in search.get("concepts") or []),
+        "ai_screen": bool(ai.get("decisions")) and not ss.records.empty
+        and ai_screening.counts(ss.records, ai)["judged"] == len(ss.records),
+        "screen": ss.get("screening_result") is not None,
+        "pdf_analysis": bool(ss.get("pdf_extractions")),
+        "meta": bool(ss.get("meta_raw")),
+        "prisma": bool((ss.get("prisma") or {}).get("reasons")),
+    }.items() if ok}
+
 
 # 프로젝트를 열기 전에는 간결한 랜딩 화면과 최근 프로젝트만 표시
 
@@ -397,6 +443,33 @@ if not st.session_state.active_project:
         st.markdown('<div class="recent-head"><h2>최근 프로젝트</h2></div>', unsafe_allow_html=True)
         empty_state("◇", "아직 프로젝트가 없습니다", "새 프로젝트를 만들어 시작하세요.")
 
+    trash = list_trash()
+    if trash or can_restore_backup():
+        with st.expander(f"휴지통 {len(trash)}개" + (" · 백업에서 되돌리기" if can_restore_backup() else "")):
+            for t in trash:
+                c1, c2, c3 = st.columns([4, 1, 1], vertical_alignment="center")
+                d = t["deleted_at"]
+                c1.markdown(f"{html.escape(t['name'])}  \n삭제 {d[:4]}-{d[4:6]}-{d[6:8]} {d[8:10]}:{d[10:12]}")
+                if c2.button("되돌리기", key=f"trash_back_{t['id']}", width="stretch"):
+                    restore_project(t["id"])
+                    st.rerun()
+                sure = st.session_state.get("_purge") == t["id"]
+                if c3.button("정말 삭제" if sure else "영구 삭제", key=f"trash_del_{t['id']}", width="stretch",
+                             type="primary" if sure else "secondary"):
+                    if sure:
+                        purge_project(t["id"])
+                    st.session_state["_purge"] = None if sure else t["id"]
+                    st.rerun()
+            if can_restore_backup():
+                up = st.file_uploader("백업 파일(zip) — 내가 만든 백업만 여세요. 남이 만든 파일은 위험할 수 있습니다.",
+                                      type=["zip"], key="_restore_zip")
+                if up and st.button("백업 되돌리기", key="restore_btn"):
+                    try:
+                        activate_project(restore_backup(up.getvalue()))
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(str(exc))
+
     st.markdown('<div class="hub-note">SR Studio · 프로젝트 작업 내용은 자동 저장됩니다.</div>', unsafe_allow_html=True)
     st.stop()
 
@@ -412,12 +485,15 @@ with st.sidebar:
         activate_project(None)
         st.rerun()
     st.divider()
-    for key, label in NAV_ITEMS:
-        is_active = st.session_state.nav == key
-        if st.button(label, key=f"nav_{key}", width="stretch",
-                     type="primary" if is_active else "secondary"):
-            st.session_state.nav = key
-            st.rerun()
+    _done = _nav_done(st.session_state.active_project)
+    for group, items in [("", [("dashboard", "프로젝트 개요")])] + NAV_GROUPS:
+        if group:
+            st.markdown(f'<div class="nav-group">{group}</div>', unsafe_allow_html=True)
+        for key, label in items:
+            if st.button(label + ("  ✓" if key in _done else ""), key=f"nav_{key}", width="stretch",
+                         type="primary" if st.session_state.nav == key else "secondary"):
+                st.session_state.nav = key
+                st.rerun()
     if st.session_state.active_project:
         jobs.sidebar_status(st.session_state.active_project)      # 실행 중인 백그라운드 작업
 
@@ -432,7 +508,12 @@ with st.sidebar:
                     st.rerun()
                 except Exception as exc:
                     st.error(str(exc))
-            confirm_delete = st.checkbox("프로젝트와 저장 데이터를 삭제합니다.", key=f"delete_confirm_{active_meta['slug']}")
+            if st.button("백업 파일 만들기", width="stretch", key=f"backup_btn_{active_meta['slug']}"):
+                st.session_state["_backup"] = (active_meta["slug"], backup_project(active_meta["slug"]))
+            if (st.session_state.get("_backup") or ("",))[0] == active_meta["slug"]:
+                st.download_button("⬇ 백업 받기 (zip)", st.session_state["_backup"][1], f"{active_meta['slug']}_backup.zip",
+                                   "application/zip", width="stretch", key=f"backup_dl_{active_meta['slug']}")
+            confirm_delete = st.checkbox("프로젝트를 휴지통으로 옮깁니다.", key=f"delete_confirm_{active_meta['slug']}")
             if st.button("프로젝트 삭제", width="stretch", disabled=not confirm_delete,
                          key=f"delete_btn_{active_meta['slug']}"):
                 try:
@@ -441,9 +522,14 @@ with st.sidebar:
                     st.rerun()
                 except Exception as exc:
                     st.error(str(exc))
-    st.caption("작업 내용은 프로젝트별로 자동 저장됩니다. Community Cloud 재배포 시 서버 저장 파일은 초기화될 수 있습니다.")
+    if not can_restore_backup():                    # PC 설치판이 아니면(웹 배포) 서버 저장 파일이 사라질 수 있다
+        st.caption("웹에서 쓰는 경우 재배포하면 저장 내용이 초기화될 수 있습니다. 프로젝트 관리에서 백업하세요.")
 
 active = st.session_state.active_project
+if st.session_state.get("_seen_view") != (active, st.session_state.nav):      # 화면을 바꾸면 맨 위에서 시작
+    st.session_state["_seen_view"] = (active, st.session_state.nav)
+    st.html(f"<script>/*{st.session_state.nav}*/document.querySelector('[data-testid=\"stMain\"]')?.scrollTo(0,0)</script>",
+            unsafe_allow_javascript=True)
 if active and st.session_state.records.empty:
     st.session_state.records = load_records(active)
 if active and not st.session_state.pico:
@@ -509,12 +595,13 @@ if nav == "dashboard":
     with c3:
         kpi("라벨링 완료", f"{labeled_n:,}", "AI 학습 데이터")
     with c4:
-        kpi("우선 검토", f"{priority_n:,}" if result else "—", "AI 스크리닝 결과")
+        kpi("우선 검토", f"{priority_n:,}" if result else "—", "AI 선별 검증 결과")
 
     st.markdown('<div class="section-title" style="margin-top:22px;">진행 단계</div>', unsafe_allow_html=True)
     meta_done = any(st.session_state.get(k) for k in ["meta_r_result", "meta_raw", "meta_result"])
     pico_done = bool(pico and any(v for v in pico.values()))
-    flags = [not records.empty, pico_done, result is not None, meta_done]
+    ai_n = ai_screening.counts(records, st.session_state.get("ai_screen"))["judged"]
+    flags = [not records.empty, pico_done, result is not None or ai_n > 0, meta_done]
     statuses, current_found = [], False
     for flag in flags:
         if flag:
@@ -527,7 +614,7 @@ if nav == "dashboard":
     stepper([
         {"label":"문헌 가져오기", "value":f"{len(records):,}" if not records.empty else "", "status":statuses[0]},
         {"label":"PICO 설정", "value":"완료" if pico_done else "", "status":statuses[1]},
-        {"label":"AI 스크리닝", "value":f"{priority_n:,}" if result else "", "status":statuses[2]},
+        {"label":"AI 스크리닝", "value":f"{priority_n:,}" if result else (f"{ai_n:,}" if ai_n else ""), "status":statuses[2]},
         {"label":"메타분석", "value":"완료" if meta_done else "", "status":statuses[3]},
         {"label":"내보내기", "value":"", "status":statuses[4]},
     ])
@@ -538,7 +625,7 @@ if nav == "dashboard":
         activity_feed(st.session_state.activity_log[:5])
     with lower_right:
         st.markdown('<div class="section-title" style="margin-top:20px;">다음 작업</div>', unsafe_allow_html=True)
-        actions = [("import", "문헌 가져오기"), ("pico", "PICO 설정"), ("screen", "AI 스크리닝"), ("meta", "메타분석 Figure")]
+        actions = [("import", "문헌 가져오기"), ("pico", "PICO 설정"), ("ai_screen", "AI 판정"), ("meta", "메타분석 Figure")]
         for target, label in actions:
             if st.button(label, key=f"dash_action_{target}", width="stretch"):
                 st.session_state.nav = target
@@ -606,6 +693,7 @@ elif nav == "import":
                     "before": len(combined),
                     "after": len(deduped),
                     "removed": len(removed),
+                    "by_source": {str(k): int(v) for k, v in combined["source"].value_counts().items()},
                 }
                 st.session_state["import_notice"] = (
                     f"{len(combined):,}건을 통합하고, 중복 {len(removed):,}건을 제거했습니다. "
@@ -679,7 +767,7 @@ elif nav == "import":
                                width="stretch")
         with d3:
             st.markdown("**③ AI 스크리닝용**")
-            st.caption("+ Human_Label 열 (일부만 1/0 또는 O/X로 채워서 「🤖 AI 스크리닝」에 그대로 업로드)")
+            st.caption("+ Human_Label 열 (일부만 1/0 또는 O/X로 채워서 「AI 선별 검증 (200편)」에 그대로 업로드)")
             st.download_button("다운로드 (AI_Screening_Template.xlsx)", dataframe_to_excel_bytes(ai_template),
                                "AI_Screening_Template.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                type="primary", width="stretch")
@@ -709,7 +797,7 @@ elif nav == "pico":
         st.caption(
             "AI 스크리닝의 자동 제외 필터(개념 블록)는 P·I(E)·O에 적힌 **영어 핵심어**로 자동으로 만들어집니다. "
             "한국어와 함께 영어 용어도 적어 주세요(예: 'P: 비만 동물 모델 (obese rats, mice)'). "
-            "만들어진 블록은 「AI 스크리닝」 ④ 단계에서 확인·수정할 수 있습니다."
+            "만들어진 블록은 「AI 선별 검증 (200편)」 ④ 단계에서 확인·수정할 수 있습니다."
         )
         if st.button("PICO 저장", type="primary", width="stretch"):
             new_pico = {
@@ -719,7 +807,7 @@ elif nav == "pico":
             }
             save_pico(active, new_pico)
             st.session_state.pico = new_pico
-            st.success("PICO를 저장했습니다. 「🤖 AI 스크리닝」 탭에서 자동으로 반영됩니다.")
+            st.success("PICO를 저장했습니다. AI 판정과 선별 검증에 자동으로 반영됩니다.")
 
         if any(pico.get(k) for k in ["population", "intervention", "comparator", "outcome", "exclusion_criteria"]):
             st.markdown('<div class="section-title" style="margin-top:10px;">현재 저장된 PICO</div>', unsafe_allow_html=True)
@@ -1561,6 +1649,14 @@ elif nav == "screen":
                 "현재는 자동 제외를 사용하지 마세요. 품질관리 보고서의 원인과 safe-exclude error를 확인한 뒤 PICO/PECO 또는 모델 설정을 수정해 새 200편 validation으로 재평가하는 것이 안전합니다."
             )
 
+elif nav == "ai_screen":
+    import ai_screen_page
+    ai_screen_page.render(active, records, pico, log_activity)
+
+elif nav == "prisma":
+    import prisma_page
+    prisma_page.render(active, records)
+
 elif nav == "pdf_analysis":
     hero(
         "PDF 분석",
@@ -1735,7 +1831,9 @@ elif nav == "feasibility":
 # 7. 내보내기
 # ===========================================================================
 elif nav == "export":
-    hero("내보내기", "제목·초록 스크리닝용 최종 파일을 다운로드합니다.", eyebrow="내보내기")
+    hero("내보내기", "그림·표·Methods·검색식·PRISMA를 한 번에 받거나, 문헌 목록만 받습니다.", eyebrow="내보내기")
+    import export_bundle
+    export_bundle.render(active, records)
     if records.empty:
         empty_state("◈", "내보낼 문헌이 없습니다", "먼저 「📥 가져오기 · 중복 제거」 탭을 진행하세요.")
     else:

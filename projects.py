@@ -28,7 +28,7 @@ def list_projects() -> list[dict]:
     PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
     items = []
     for path in PROJECTS_DIR.iterdir():
-        if path.is_dir():
+        if path.is_dir() and not path.name.startswith("."):          # .trash = 휴지통
             meta = load_json(path / "project.json", {"name": path.name})
             meta["slug"] = path.name
             items.append(meta)
@@ -83,7 +83,93 @@ def delete_project(slug: str) -> None:
     path = PROJECTS_DIR / slug
     if not path.exists():
         raise FileNotFoundError("프로젝트를 찾을 수 없습니다.")
-    shutil.rmtree(path)
+    trash = PROJECTS_DIR / ".trash"
+    trash.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(path), str(trash / f"{slug}~{datetime.now():%Y%m%d%H%M%S%f}"))
+
+
+def list_trash() -> list[dict]:
+    """휴지통: 최근에 지운 것부터."""
+    out = []
+    for p in (PROJECTS_DIR / ".trash").glob("*~*"):
+        out.append({"id": p.name, "name": load_json(p / "project.json", {}).get("name", p.name.rsplit("~", 1)[0]),
+                    "deleted_at": p.name.rsplit("~", 1)[1]})
+    return sorted(out, key=lambda x: x["deleted_at"], reverse=True)
+
+
+def _trash_path(item_id: str) -> Path:
+    if item_id not in {t["id"] for t in list_trash()}:
+        raise FileNotFoundError("휴지통에 없는 프로젝트입니다.")
+    return PROJECTS_DIR / ".trash" / item_id
+
+
+def _free_slug(slug: str) -> str:
+    out, n = slug, 2
+    while (PROJECTS_DIR / out).exists():
+        out, n = f"{slug}-{n}", n + 1
+    return out
+
+
+def _adopt(src: Path, slug: str) -> str:
+    """폴더를 프로젝트로 들인다. 같은 이름이 있으면 뒤에 -2, -3을 붙인다."""
+    new = _free_slug(slug)
+    shutil.move(str(src), str(PROJECTS_DIR / new))
+    meta = load_json(PROJECTS_DIR / new / "project.json", {"name": slug})
+    if new != slug:
+        meta["name"] = f"{meta.get('name', slug)} ({new.rsplit('-', 1)[1]})"
+    meta["slug"] = new
+    save_json(PROJECTS_DIR / new / "project.json", meta)
+    return new
+
+
+def restore_project(item_id: str) -> str:
+    return _adopt(_trash_path(item_id), item_id.rsplit("~", 1)[0])
+
+
+def purge_project(item_id: str) -> None:
+    shutil.rmtree(_trash_path(item_id))
+
+
+def backup_project(slug: str) -> bytes:
+    """프로젝트 폴더 전체를 zip으로."""
+    import io
+    import zipfile
+    root, buf = PROJECTS_DIR / slug, io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(root.rglob("*")):
+            if f.is_file():
+                z.write(f, f"{slug}/{f.relative_to(root).as_posix()}")
+    return buf.getvalue()
+
+
+def can_restore_backup() -> bool:
+    """백업에는 pickle이 들어 있어 남이 만든 파일을 열면 위험하다. 내 PC에서 도는 설치판에서만 허용한다."""
+    return bool(os.environ.get("SRSTUDIO_PROJECTS_DIR"))
+
+
+def restore_backup(data: bytes, max_bytes: int = 4_000_000_000) -> str:
+    import io
+    import tempfile
+    import zipfile
+    from pathlib import PurePosixPath
+    if not can_restore_backup():
+        raise PermissionError("백업 되돌리기는 PC 설치판에서만 됩니다.")
+    PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise ValueError("SR Studio 백업 파일이 아닙니다.") from exc
+    names = [PurePosixPath(n) for n in z.namelist() if not n.endswith("/")]
+    tops = {n.parts[0] for n in names if n.parts}
+    if len(tops) != 1 or not any(n.parts[1:] == ("project.json",) for n in names):
+        raise ValueError("SR Studio 백업 파일이 아닙니다.")
+    slug = tops.pop()
+    if slug != slugify(slug) or any(n.is_absolute() or ".." in n.parts or "\\" in str(n) or ":" in str(n) for n in names) \
+            or sum(i.file_size for i in z.infolist()) > max_bytes:
+        raise ValueError("백업 파일의 내용이 올바르지 않습니다.")
+    with tempfile.TemporaryDirectory(dir=PROJECTS_DIR, prefix=".restore-") as tmp:
+        z.extractall(tmp)
+        return _adopt(Path(tmp) / slug, slug)
 
 
 def project_path(slug: str) -> Path:

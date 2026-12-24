@@ -5,8 +5,10 @@ import streamlit as st
 
 CSS = r"""
 <style>
-@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css');
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&display=swap');
+@font-face{font-family:'PretendardVariable';font-weight:45 920;font-display:swap;src:url('app/static/fonts/PretendardVariable.woff2') format('woff2')}
+@font-face{font-family:'JetBrains Mono';font-weight:100 800;font-display:swap;src:url('app/static/fonts/JetBrainsMono.woff2') format('woff2')}
+@font-face{font-family:'Noto Serif KR';font-weight:300;font-display:swap;src:url('app/static/fonts/NotoSerifKR-300.woff2') format('woff2')}
+@font-face{font-family:'Noto Serif KR';font-weight:500;font-display:swap;src:url('app/static/fonts/NotoSerifKR-500.woff2') format('woff2')}
 
 :root{
   --navy:#08162f; --navy2:#0d2858; --blue:#2563eb; --blue2:#5b7cff;
@@ -215,7 +217,6 @@ header[data-testid="stHeader"]{height:3.75rem;background:rgba(247,249,252,.96);b
 @media(max-width:900px){.landing-links{display:none}.landing-hero-content{grid-template-columns:1fr;padding:48px 34px 54px}.hero-art{display:none}.landing-actions{grid-template-columns:1fr 1fr}.summary-strip{grid-template-columns:repeat(2,1fr)}.summary-item:nth-child(2){border-right:0}.project-grid{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:620px){.block-container{padding-top:4.65rem;padding-left:1rem;padding-right:1rem}.landing-tag{display:none}.landing-hero h1{font-size:2rem}.landing-hero-content{padding:42px 24px 48px}.landing-actions{grid-template-columns:1fr;margin-bottom:14px}.summary-strip{margin:0 0 24px}.summary-item{padding:18px 16px}.project-grid{grid-template-columns:1fr}.hero{padding:26px 23px}.hero-visual{display:none}.step-label{font-size:.68rem}}
 /* ===== V36 professional theme: ink + gold, serif headings, flat editorial surfaces ===== */
-@import url('https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@300;500&display=swap');
 :root{
   --navy:#0A1517; --navy2:#0F1C1F; --blue:#8F5F0B; --blue2:#B9831F;
   --paper:#EDF0EF; --surface:#F8FAF9; --ink:#0E1A1C; --muted:#5B6B6D; --line:#CFD8D6;
@@ -334,6 +335,15 @@ section[data-testid="stSidebar"] .stButton>button[kind="secondary"]:hover{backgr
 .meter{border-radius:0}.meter>span{border-radius:0;background:var(--gold)}
 .fig-frame{border-radius:2px;box-shadow:none}
 .kpi:hover{transform:none;box-shadow:none}
+/* 사이드바: 4단계 묶음, 스크롤 없이 한 화면에 */
+section[data-testid="stSidebar"] [data-testid="stVerticalBlock"]{gap:.15rem}
+section[data-testid="stSidebar"] [data-testid="stSidebarHeader"]{height:2.2rem;min-height:0;padding-top:.5rem;margin-bottom:0}
+section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"]{padding-top:0;padding-bottom:1rem}
+section[data-testid="stSidebar"] .stButton>button{min-height:31px !important;height:31px;padding:0 .75rem !important;font-size:.92rem !important}
+section[data-testid="stSidebar"] .stButton>button p{font-size:.92rem !important}
+section[data-testid="stSidebar"] hr{margin:.35rem 0 !important}
+section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"]:has(.nav-group){margin-bottom:0}
+.nav-group{font-size:.72rem;line-height:1.3;letter-spacing:.08em;color:#93A7A5;padding:.6rem 0 .15rem .1rem}
 </style>
 """
 
@@ -345,8 +355,7 @@ def apply_styles() -> None:
 def _landing_nav_html() -> str:
     return ('<div class="landing-nav" role="navigation" aria-label="주요 메뉴">'
             '<div class="landing-brand"><span class="landing-tag">Systematic review</span></div>'
-            '<div class="landing-links"><span class="active">프로젝트</span><span>문헌 관리</span>'
-            '<span>AI 스크리닝</span><span>메타분석</span></div></div>')
+            '</div>')
 
 
 def landing_nav() -> None:

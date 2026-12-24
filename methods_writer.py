@@ -186,7 +186,7 @@ def summarize_results(results: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 def build_methods(inp: MethodsInputs, pico: dict | None = None, import_stats: dict | None = None,
                   search: dict | None = None, summary: dict | None = None,
-                  subgroup_cols: list[str] | None = None, moderators: list[str] | None = None) -> dict:
+                  subgroup_cols: list[str] | None = None, moderators: list[str] | None = None, ai: dict | None = None) -> dict:
     """섹션별 문단과 참고문헌. 반환: {"sections": [(제목, 문단)], "references": [...], "blanks": int}."""
     import ma_methods as MM
     pico, import_stats, search = pico or {}, import_stats or {}, search or {}
@@ -264,9 +264,26 @@ def build_methods(inp: MethodsInputs, pico: dict | None = None, import_stats: di
     else:
         sel[0] += ", and duplicate records were removed before screening."
     who = "Two reviewers independently" if inp.reviewers_independent else "Two reviewers"
-    sel.append(f"{who} screened titles and abstracts, followed by full-text assessment of potentially eligible "
-               "records. Disagreements at any stage were resolved through discussion or, when necessary, by "
-               "arbitration with a third reviewer.")
+    if ai:
+        n = lambda k: f"{ai[k]:,}"  # noqa: E731
+        sel.append(f"Titles and abstracts were screened with a large language model ({ai['model']}) run locally through "
+                   f"Ollama at temperature 0. For each record the model assessed the population, the intervention and each "
+                   f"exclusion criterion and returned a supporting quotation; a record was excluded only when a criterion "
+                   f"was violated and the quotation was found verbatim in the title or abstract, and all other records "
+                   f"without a clear match were flagged as uncertain. Of {n('judged')} records, {n('X')} were excluded "
+                   f"({n('X_ai')} by the model and {n('X_human')} by a reviewer).")
+        ck = ai["check"]
+        if ck["complete"]:
+            sel.append(f"In a random sample of {ck['checked']} model-excluded records checked by a reviewer, {ck['missed']} "
+                       f"met the eligibility criteria (one-sided 95% upper limit, {ck['upper'] * 100:.1f}%).")
+        else:
+            sel.append(_blank("result of the manual check of a random sample of AI-excluded records") + ".")
+        sel.append(f"{who} assessed the remaining records and the full texts. Disagreements were resolved through "
+                   "discussion or, when necessary, by arbitration with a third reviewer.")
+    else:
+        sel.append(f"{who} screened titles and abstracts, followed by full-text assessment of potentially eligible "
+                   "records. Disagreements at any stage were resolved through discussion or, when necessary, by "
+                   "arbitration with a third reviewer.")
     doc.add("Study selection", *sel)
 
     # 4. 자료 추출 ------------------------------------------------------------
