@@ -5,10 +5,13 @@ on:
     branches: [main]
     paths: [pdf_tables.py, tools/bench_pdf_tables.py, .github/workflows/pdf-bench.yml]
   workflow_dispatch:
+concurrency:
+  group: pdf-bench
+  cancel-in-progress: true
 jobs:
   bench:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 25
     strategy:
       matrix: {set: [dev]}
     steps:
@@ -16,4 +19,4 @@ jobs:
       - uses: actions/setup-python@v6
         with: {python-version: "3.13", cache: pip}
       - run: pip install -q -r requirements.txt
-      - run: python tools/bench_pdf_tables.py ${{ matrix.set }} ${{ matrix.set == 'dev' && 40 || 80 }}
+      - run: python -u tools/bench_pdf_tables.py ${{ matrix.set }} ${{ matrix.set == 'dev' && 40 || 80 }}

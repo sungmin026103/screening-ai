@@ -12,6 +12,7 @@ import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -19,10 +20,10 @@ import pdf_tables as T  # noqa: E402
 
 QUERY = ('OPEN_ACCESS:y AND HAS_PDF:y AND (TITLE:rats OR TITLE:mice) AND (TITLE:supplementation OR TITLE:extract OR TITLE:diet) '
          'AND "mean ± SD" AND "Table 2" AND FIRST_PDATE:[2012-01-01 TO 2025-12-31]')
-OFFSET = {"dev": 0, "test": 100}
+OFFSET = {"dev": 0, "test": 200}
 
 
-def get(url, timeout=60):
+def get(url, timeout=20):
     req = urllib.request.Request(url, headers={"User-Agent": "SR-Studio table benchmark (research)"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
@@ -41,38 +42,55 @@ def ids(n):
     return out
 
 
+def _oa(pmc):
+    rec = get(f"https://www.ncbi.nlm.nih.gov/pmc/utils/oa/oa.fcgi?id={pmc}").decode()
+    m = re.search(r'format="pdf"[^>]*href="([^"]+)"', rec) or re.search(r'format="tgz"[^>]*href="([^"]+)"', rec)
+    if not m:
+        raise ValueError("기록 없음")
+    blob = get(m.group(1).replace("ftp://", "https://"), 60)
+    if blob[:4] != b"%PDF":
+        with tarfile.open(fileobj=io.BytesIO(blob)) as tf:
+            pdfs = [x for x in tf.getmembers() if x.name.lower().endswith(".pdf")]
+            blob = tf.extractfile(max(pdfs, key=lambda x: x.size)).read()
+    return blob
+
+
+SOURCES = {
+    "s3": lambda p: get(f"https://pmc-oa-opendata.s3.amazonaws.com/{p}.1/{p}.1.pdf", 40),
+    "epmc": lambda p: get(f"https://europepmc.org/articles/{p}?pdf=render", 40),
+    "oa": _oa,
+}
+WORKS = {}                      # 주소별 성공/실패 수(계속 실패하는 곳은 더 묻지 않는다)
+
+
 def paper(pmc):
     """(xml, pdf) 또는 오류 문자열."""
-    err = []
     try:
         xml = get(f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmc}/fullTextXML")
     except Exception as e:
-        return f"xml {e}"
+        return f"xml {type(e).__name__} {e}"
     if b"<table-wrap" not in xml:
         return "표 없음"
     try:
-        rec = get(f"https://www.ncbi.nlm.nih.gov/pmc/utils/oa/oa.fcgi?id={pmc}").decode()
-        m = re.search(r'format="pdf"[^>]*href="([^"]+)"', rec) or re.search(r'format="tgz"[^>]*href="([^"]+)"', rec)
-        if m:
-            blob = get(m.group(1).replace("ftp://", "https://"), 120)
-            if blob[:4] == b"%PDF":
-                return xml, blob
-            with tarfile.open(fileobj=io.BytesIO(blob)) as tf:
-                pdfs = [x for x in tf.getmembers() if x.name.lower().endswith(".pdf")]
-                if pdfs:
-                    return xml, tf.extractfile(max(pdfs, key=lambda x: x.size)).read()
-        err.append("oa: pdf 없음")
-    except Exception as e:
-        err.append(f"oa {e}")
-    for url in (f"https://pmc-oa-opendata.s3.amazonaws.com/{pmc}.1/{pmc}.1.pdf", f"https://europepmc.org/articles/{pmc}?pdf=render"):
+        if len(truth(xml)) < 4:
+            return "± 표 없음"
+    except ET.ParseError:
+        return "xml 해석 실패"
+    err = []
+    for name, f in SOURCES.items():
+        ok, bad = WORKS.get(name, (0, 0))
+        if bad >= 12 and not ok:
+            continue
         try:
-            blob = get(url)
-            if blob[:4] == b"%PDF":
-                return xml, blob
-            err.append("pdf 아님")
+            blob = f(pmc)
+            if blob[:4] != b"%PDF":
+                raise ValueError("PDF 아님")
+            WORKS[name] = (ok + 1, bad)
+            return xml, blob
         except Exception as e:
-            err.append(str(e))
-    return " / ".join(err)
+            WORKS[name] = (ok, bad + 1)
+            err.append(f"{name} {type(e).__name__} {str(e)[:40]}")
+    return " / ".join(err) or "받을 곳 없음"
 
 
 def text(e):
@@ -131,20 +149,20 @@ def like(a, b):
 
 
 def main(which, n):
-    pool = ids(OFFSET[which] + n + 60)[OFFSET[which]:]
+    pool = ids(OFFSET[which] + 3 * n)[OFFSET[which]:]
+    print("후보", len(pool), flush=True)
     tot = dict(논문=0, 정답칸=0, 읽은칸=0, 숫자맞음=0, 행열까지맞음=0, 놓침=0)
     skipped, clean = {}, 0
-    for pmc in pool:
+    with ThreadPoolExecutor(12) as ex:
+        fetched = list(ex.map(paper, pool))                      # 순서를 지켜 같은 논문이 뽑히게
+    print("받기 끝", WORKS, flush=True)
+    for pmc, p in zip(pool, fetched):
         if tot["논문"] >= n:
             break
-        p = paper(pmc)
         if isinstance(p, str):
             skipped[p[:60]] = skipped.get(p[:60], 0) + 1
             continue
         want = truth(p[0])
-        if len(want) < 4:
-            skipped["± 표 없음"] = skipped.get("± 표 없음", 0) + 1
-            continue
         t0 = time.time()
         try:
             tabs, warns = T.find_tables(p[1])
