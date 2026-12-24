@@ -1,0 +1,115 @@
+"""표 읽기 엔진: 모든 열, 위첨자, 묶음 머리글, 이어진 행 이름, 누운 표, 오래된 ± 글꼴, 구분 불가 표."""
+import io
+
+import pytest
+
+import pdf_tables as T
+
+canvas = pytest.importorskip("reportlab.pdfgen.canvas")
+from reportlab.lib.pagesizes import A4  # noqa: E402
+
+X = [230, 310, 390, 470]
+
+
+def make(rows, heads=("HU", "HU+AX", "HU", "HU+AX"), spans=("Male", "Female"), caption="Table 2. Muscle weight.", rot=False,
+         notes="Values are means ± SEM, n = 6 per group.", sup=False, wrap="", xs=X, rule=False, right_text=False):
+    b = io.BytesIO()
+    c = canvas.Canvas(b, pagesize=A4)
+    if rot:
+        c.translate(A4[0], 0)
+        c.rotate(90)
+    H = A4[0] if rot else A4[1]
+
+    def t(x, y, s, sz=8, ctr=False):
+        c.setFont("Helvetica", sz)
+        (c.drawCentredString if ctr else c.drawString)(x, H - y, s)
+    t(60, 80, caption)
+    for i, h in enumerate(spans):
+        k = len(xs) // len(spans)
+        t(sum(xs[i * k:(i + 1) * k]) / k, 95, h, ctr=True)
+    for x, h in zip(xs, heads):
+        t(x, 106, h, ctr=True)
+    if rule:
+        c.line(60, H - 110, 520, H - 110)
+    y = 120
+    for label, vals in rows:
+        t(60, y, label)
+        for x, v in zip(xs, vals):
+            t(x, y, v, ctr=True)
+            if sup:
+                c.setFont("Helvetica", 5)
+                c.drawString(x + 24, H - y + 3, "1")
+        y += 16
+    if wrap:
+        t(60, y - 7, wrap)
+    t(60, y + 14, notes, 7)
+    t(60, y + 200, "Body text goes here and goes on and on for a while in this paper.", 10)
+    c.showPage()
+    c.save()
+    return b.getvalue()
+
+
+ROWS = [("Soleus weight (mg)", ["45.0 ± 8.02", "53.6 ± 6.71", "40.1 ± 5.5", "50.2 ± 4.4"]),
+        ("Body weight", ["200 ± 10", "1,210 ± 11", "−1.5 ± 0.9", "155 ± 8"])]
+
+
+def one(data):
+    ts, warns = T.find_tables(data)
+    assert len(ts) == 1, (ts, warns)
+    return ts[0]
+
+
+@pytest.mark.parametrize("rot", [False, True])
+@pytest.mark.parametrize("rule", [False, True])
+def test_reads_every_column_with_spanning_headers(rot, rule):
+    t = one(make(ROWS, rot=rot, rule=rule))
+    assert t.headers == ["Male HU", "Male HU+AX", "Female HU", "Female HU+AX"] and not t.flags
+    assert [[c.raw for c in r.cells.values()] for r in t.rows] == [[x.replace("−", "-") for x in v] for _, v in ROWS]
+    assert t.rows[1].cells[1].mean == 1210 and t.rows[1].cells[2].mean == -1.5 and t.rows[1].cells[2].disp == 0.9
+    assert "n = 6" in t.notes and bool(t.rotate) == rot
+
+
+def test_superscript_footnote_digit_is_not_glued_to_the_number():
+    t = one(make(ROWS, sup=True))
+    assert t.rows[0].cells[0].disp == 8.02 and t.rows[1].cells[0].disp == 10
+
+
+def test_wrapped_row_name():
+    data = make([ROWS[0], ("Gastrocnemius", ROWS[1][1])], wrap="muscle weight (g)")
+    assert T.find_tables(data)[0][0].rows[1].label.startswith("Gastrocnemius")
+
+
+def test_old_font_where_plus_minus_is_six():
+    rows = [(a, [v.replace("±", "6").replace("−", "-") for v in b]) for a, b in ROWS]
+    t = one(make(rows, notes="Values are means 6 SEM, n = 6 per group."))
+    assert t.rows[0].cells[0].mean == 45 and t.rows[0].cells[0].disp == 8.02 and any("6으로" in f for f in t.flags)
+
+
+def test_unseparable_columns_give_no_numbers():
+    t = one(make([("A", ["1.0 ± 0.1", "", "2.0 ± 0.2"]), ("B", ["", "3.0 ± 0.3", ""])], xs=[230, 251, 272],
+                 heads=("a", "", "b"), spans=()))
+    assert not t.rows and t.flags
+
+
+def test_body_text_is_not_a_table():
+    assert T.find_tables(make([], notes="Table 2 shows that weight was 5.0 ± 0.3 g in rats fed the diet for a long time here."))[0] == []
+
+
+def test_mean_paren_only_when_declared():
+    rows = [("Weight", ["45.0 (8.0)", "53.6 (6.7)"])]
+    kw = dict(xs=X[:2], heads=("C", "T"), spans=())
+    assert one(make(rows, notes="Values are mean (SD).", **kw)).rows[0].cells[1].disp == 6.7
+    assert T.find_tables(make(rows, notes="Values are median (IQR).", **kw))[0] == []
+
+
+def test_ocr_agrees_and_detects_mismatch():
+    pytest.importorskip("pytesseract")
+    import shutil
+    if not shutil.which("tesseract"):
+        pytest.skip("tesseract 없음")
+    data = make(ROWS)
+    t = one(data)
+    cells = list(t.rows[0].cells.values())
+    assert T.ocr_check(data, 1, cells) == ["same"] * 4
+    cells[0].disp_text = "3.02"
+    assert T.ocr_check(data, 1, cells)[0] == "diff"

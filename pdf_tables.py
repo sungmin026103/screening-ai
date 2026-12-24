@@ -280,6 +280,18 @@ def _page_tables(page, no: int, six: bool) -> list[Table]:
         below = [r for r in rules if top < r[2] < top + 260]
         nxt = min((c[4] for c in caps if c[4] > top + 3), default=float(page.height))
         wide = any(r[0] < mid - 30 and r[1] > mid + 30 for r in below if r[2] < nxt) or (x0 < mid - 30 and x1 > mid + 30)
+        beside = any(c is not caps[ci] and abs(c[4] - top) < 60 and (c[1] > mid - 30) != (x0 > mid - 30) for c in caps)
+        if not wide and not beside:                              # 제목은 짧아도 값이 가운데 너머까지 이어지는 표
+            both = one = 0
+            for ln in lines[li:li + 40]:
+                if min(w["top"] for w in ln) >= nxt - 1:
+                    break
+                pm = [w["x0"] for w in ln if re.search(rf"{PM}|^\(?[-−]?\d+[.·]\d+\)?", w["text"])]
+                here = [x for x in pm if (x < mid) == (x0 < mid - 30)]
+                if here:
+                    one += 1
+                    both += len(here) < len(pm)
+            wide = one > 0 and both >= 0.5 * one
         left, right = (0, float(page.width)) if wide else (0, mid + 4) if x0 < mid - 30 else (mid - 6, float(page.width))
         stop = min((c[4] for c in caps if c[4] > top + 3 and left - 2 <= c[1] <= right), default=float(page.height))
         sub = []

@@ -63,15 +63,37 @@ SOURCES = {
 WORKS = {}                      # 주소별 성공/실패 수(계속 실패하는 곳은 더 묻지 않는다)
 
 
+CACHE = Path.home() / "pmc_cache"
+
+
 def paper(pmc):
-    """(xml, pdf) 또는 오류 문자열."""
+    """(xml, pdf) 또는 오류 문자열. 받은 것은 CACHE에 두고 다시 쓴다."""
+    x, d, no = (CACHE / f"{pmc}.{e}" for e in ("xml", "pdf", "skip"))
+    if x.exists() and d.exists():
+        return x.read_bytes(), d.read_bytes()
+    if no.exists():
+        return no.read_text(encoding="utf-8")
+    out = "시간 초과" if time.time() > DEADLINE else _fetch(pmc)
+    CACHE.mkdir(exist_ok=True)
+    if isinstance(out, tuple):
+        x.write_bytes(out[0])
+        d.write_bytes(out[1])
+    elif "표 없음" in out:
+        no.write_text(out, encoding="utf-8")
+    return out
+
+
+DEADLINE = time.time() + 600
+
+
+def _fetch(pmc):
     try:
-        for i in range(3):
+        for i in range(2):
             try:
-                xml = get(f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmc}/fullTextXML", 30)
+                xml = get(f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmc}/fullTextXML", 25)
                 break
             except TimeoutError:
-                if i == 2:
+                if i == 1:
                     raise
     except Exception as e:
         return f"xml {type(e).__name__} {e}"
@@ -163,7 +185,13 @@ def like(a, b):
 
 
 def main(which, n):
-    pool = ids(OFFSET[which] + 3 * n)[OFFSET[which]:]
+    listing = CACHE / f"ids_{which}.json"
+    if listing.exists():
+        pool = json.loads(listing.read_text())
+    else:
+        pool = ids(OFFSET[which] + 3 * n)[OFFSET[which]:]
+        CACHE.mkdir(exist_ok=True)
+        listing.write_text(json.dumps(pool))
     print("후보", len(pool), flush=True)
     tot = dict(논문=0, 정답칸=0, 읽은칸=0, 숫자맞음=0, 행열까지맞음=0, 놓침=0)
     skipped, clean = {}, 0
