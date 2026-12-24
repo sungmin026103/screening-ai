@@ -1,6 +1,7 @@
 """'AI 판정 (O/X)' 화면. 판정 로직은 ai_screening.py(사람 라벨 없이 로컬 LLM이 초록을 한 편씩 읽는다)."""
 from __future__ import annotations
 
+import pandas as pd
 import streamlit as st
 
 import ai_screening as A
@@ -91,12 +92,68 @@ def render(active: str, records, pico: dict, log_activity) -> None:
     jobs.panel(active, JOB)
     if jobs.is_running(active, JOB):
         return
+    if models:
+        _compare(active, records, pico, model)
     if not state or not state.get("decisions"):
         st.caption("PICO와 가까운 문헌부터 판정하고 10편마다 저장합니다. 중간에 멈춰도 이어서 할 수 있습니다. "
                    "그래픽카드가 없는 PC에서는 한 편에 1분쯤 걸려, 1,000편이면 17시간쯤 됩니다.")
         return
     st.session_state["ai_screen"] = state
     _results(active, records, state)
+
+
+def _compare(active: str, records, pico: dict, model: str) -> None:
+    """이미 사람이 판정한 문헌으로 AI 성능 재기."""
+    with st.expander("내 판정과 비교 — 이 주제에서 AI가 얼마나 맞는지 재기"):
+        st.caption("이미 O/X를 매긴 엑셀(제목 열과 판정 열)을 올리면, 프로젝트 문헌과 제목으로 맞춰 AI에게 같은 문헌을 판정시키고 비교합니다. "
+                   "적격 문헌은 최대 절반까지 넣고 나머지는 부적격에서 무작위로 뽑습니다.")
+        up = st.file_uploader("판정한 엑셀", type=["xlsx", "xls", "csv"], key="ais_label_file")
+        if not up:
+            return
+        book = {"csv": pd.read_csv(up)} if up.name.lower().endswith("csv") else pd.read_excel(up, sheet_name=None)
+        c = st.columns(4)
+        sheet = c[0].selectbox("시트", list(book), key="ais_label_sheet")
+        df = book[sheet]
+        names = [str(x) for x in df.columns]
+        guess = lambda pats, d=0: next((i for i, n in enumerate(names) if any(p in n.lower() for p in pats)), d)  # noqa: E731
+        tcol = c[1].selectbox("제목 열", names, guess(("title", "제목")), key=f"ais_label_t_{sheet}")
+        lcol = c[2].selectbox("판정 열", names, guess(("human_label", "label", "판정", "o/x")), key=f"ais_label_l_{sheet}")
+        n = c[3].selectbox("비교할 편수", [40, 100, 200], key="ais_label_n")
+        labels = A.match_labels(records, df.iloc[:, names.index(tcol)], df.iloc[:, names.index(lcol)])
+        o = sum(v == "O" for v in labels.values())
+        st.caption(f"프로젝트 문헌과 맞은 판정: O {o:,}편 · X {len(labels) - o:,}편")
+        if not labels:
+            return
+        rows = A.pick_for_test(labels, n)
+        if st.button(f"AI에게 {len(rows)}편 판정시켜 비교", key="ais_label_run", type="primary", disabled=jobs.is_running(active, JOB)):
+            _submit(active, records.iloc[rows].reset_index(drop=True), pico, model, "AI 성능 비교")
+        state = load_project_state(active, A.STATE_KEY)
+        if state and state.get("fingerprint") == A.fingerprint(pico, model):
+            r = A.compare(records, labels, rows, state)
+            if r["n_o"] + r["n_x"]:
+                m = st.columns(3)
+                m[0].metric("적격을 놓치지 않은 비율", "—" if r["recall"] is None else f"{r['recall'] * 100:.0f}%")
+                m[1].metric("95% 하한", "—" if r["recall"] is None else f"{r['recall_low'] * 100:.0f}%")
+                m[2].metric("부적격을 걸러 낸 비율", "—" if r["saved"] is None else f"{r['saved'] * 100:.0f}%")
+                st.dataframe(pd.DataFrame([{"내 판정": h, "AI O": r[h + "O"], "AI ?": r[h + "?"], "AI X": r[h + "X"]} for h in "OX"]),
+                             hide_index=True, width="stretch")
+                if r["missed"]:
+                    st.error(f"내가 O로 판정한 문헌 {len(r['missed'])}편을 AI가 X로 판정했습니다. 이유를 보고 PICO 문구를 고치세요.")
+                    t = A.table(records, state)
+                    st.dataframe(t[t["_key"].isin(r["missed"])][["제목", "제외 기준", "이유", "근거 문장"]], hide_index=True, width="stretch")
+
+
+def _submit(active, recs, pico, model, label) -> None:
+    pc = dict(pico)
+    state = load_project_state(active, A.STATE_KEY)
+
+    def done(s):
+        st.session_state["ai_screen"] = s
+        return f"{label} 완료"
+    st.session_state.pop("ai_screen", None)
+    jobs.submit(active, JOB, label, lambda ctx: A.run(recs, pc, model, state, ctx, save=lambda s: save_project_state(active, A.STATE_KEY, s)),
+                done, cancellable=True)
+    st.rerun()
 
 
 def _results(active: str, records, state: dict) -> None:

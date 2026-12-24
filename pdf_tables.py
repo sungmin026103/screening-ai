@@ -472,6 +472,9 @@ def _build(lines, name, no, rules, six) -> Table | None:
                 txt = _join(s.text for s in labels)
                 if MARKS_ONLY.fullmatch(txt):
                     continue
+                if over:                                         # ± 없는 값 줄(중앙값 등)의 이름을 다음 행에 붙이지 않는다
+                    pending = []
+                    continue
                 prev = out_rows[-1] if out_rows and k and any(s.values for s in body[k - 1]) else None
                 nxt = body[k + 1] if k + 1 < len(body) else []
                 nxt_named = any(s.values for s in nxt) and any(not s.values and s.mid < xl for s in nxt)
@@ -502,6 +505,8 @@ def _build(lines, name, no, rules, six) -> Table | None:
         flags.append("이름을 읽지 못한 행이 있습니다")
     if len(set(headers)) < len(headers) or not all(headers):
         flags.append("열 머리글이 비었거나 겹칩니다. 어느 군인지 원본에서 확인하세요")
+    if any(len(h) > 60 or re.search(r"±\s*\d|[pP]\s*[<≤=]|\w\.\s+[A-Z]", h) for h in headers):
+        flags.append("열 머리글에 다른 글이 섞였습니다. 어느 군인지 원본에서 확인하세요")
     size = max((s.size for r in body for s in r), default=8)
     notes = []
     for r, text in list(zip(rows, plain))[last + 1:last + 13]:

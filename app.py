@@ -154,10 +154,10 @@ def _zip_bytes(files: dict[str, bytes]) -> bytes:
 
 PROJECT_SCOPED_STATE_KEYS = [
     "screening_result", "zero_shot_result", "training_sample", "import_stats", "pdf_extractions", "meta_raw", "meta_result", "meta_r_result",
-    "ai_screen", "prisma", "methods_inputs",
+    "ai_screen", "prisma", "methods_inputs", "data_extract",
 ]
 # 프로젝트마다 따로 저장하는 화면의 입력칸: 프로젝트를 바꾸면 비워야 다른 프로젝트에 섞여 저장되지 않는다
-PROJECT_WIDGET_PREFIXES = ("sb_", "mw_", "ais_", "pr_", "ex_", "meta_upload")
+PROJECT_WIDGET_PREFIXES = ("sb_", "mw_", "ais_", "pr_", "ex_", "dx_", "meta_upload")
 
 
 def reset_project_session() -> None:
@@ -298,7 +298,7 @@ NAV_GROUPS = [
     ("준비", [("pico", "PICO 설정"), ("search", "검색식 만들기 (PRESS)"), ("feasibility", "메타분석 가능성 예측"),
             ("import", "문헌 가져오기 · 중복 제거")]),
     ("선별", [("ai_screen", "AI 판정 (O/X)"), ("screen", "AI 선별 검증 (200편)"), ("analytics", "문헌 분석")]),
-    ("추출", [("pdf_analysis", "PDF 분석"), ("figure_digitizer", "Figure 값 추출")]),
+    ("추출", [("data_extract", "PDF 지표 추출"), ("pdf_analysis", "PDF 기본정보"), ("figure_digitizer", "Figure 값 추출")]),
     ("분석 · 보고", [("meta", "메타분석 Figure"), ("prisma", "PRISMA 흐름도"), ("export", "내보내기")]),
 ]
 NAV_KEYS = {"dashboard"} | {k for _, items in NAV_GROUPS for k, _ in items}
@@ -340,6 +340,7 @@ def _nav_done(slug: str) -> set[str]:
         and ai_screening.counts(ss.records, ai)["judged"] == len(ss.records),
         "screen": ss.get("screening_result") is not None,
         "pdf_analysis": bool(ss.get("pdf_extractions")),
+        "data_extract": any(r.get("ok") for p in (ss.get("data_extract") or {}).get("papers", {}).values() for r in p["rows"].values()),
         "meta": bool(ss.get("meta_raw")),
         "prisma": bool((ss.get("prisma") or {}).get("reasons")),
     }.items() if ok}
@@ -1653,6 +1654,10 @@ elif nav == "ai_screen":
     import ai_screen_page
     ai_screen_page.render(active, records, pico, log_activity)
 
+elif nav == "data_extract":
+    import data_extract_page
+    data_extract_page.render(active, pico, log_activity)
+
 elif nav == "prisma":
     import prisma_page
     prisma_page.render(active, records)
@@ -1663,7 +1668,7 @@ elif nav == "pdf_analysis":
         "논문 PDF에서 연구 기본정보를 자동으로 찾아 구조화합니다. 자동 추출 결과는 반드시 원문 근거와 함께 확인하세요.",
         eyebrow="PDF STUDY PARSER",
     )
-    st.info("현재 1단계는 텍스트형 PDF를 지원합니다. 스캔 PDF, 복잡한 표, Figure 수치 추출은 지원하지 않습니다.")
+    st.info("연구 정보(동물종·주령·용량 등)만 찾습니다. 표의 n·평균·SD는 「PDF 지표 추출」, 그래프 값은 「Figure 값 추출」을 쓰세요.")
     pdf_files = st.file_uploader(
         "PDF 업로드", type=["pdf"], accept_multiple_files=True, key="pdf_stage1_upload"
     )

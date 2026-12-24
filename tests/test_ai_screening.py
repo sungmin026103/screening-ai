@@ -114,3 +114,27 @@ def test_methods_say_ai_screened():
     assert "large language model (qwen2.5:7b)" in t and "13 were excluded" in t and "[result of the manual check" in t
     assert "independently screened titles" not in t
     assert "independently screened titles" in dict(MW.build_methods(MW.MethodsInputs(), PICO)["sections"])["Study selection"]
+
+
+@pytest.mark.parametrize("title,abstract,x", [
+    ("Curcumin and muscle: a narrative review", "", True), ("Curcumin", "This review summarizes evidence on curcumin in rats and humans.", True),
+    ("Curcumin", "We performed a meta-analysis of 22 randomized trials of curcumin.", True),
+    ("Curcumin in rats", "Rats were fed curcumin. Slides were reviewed by two pathologists in a blinded manner.", False),
+    ("Curcumin in rats", "Findings are consistent with a previous systematic review of curcumin in rats and mice.", False)])
+def test_review_articles_are_found_by_rule_with_evidence(title, abstract, x):
+    d = A.publication_type(title, abstract, EX)
+    assert bool(d) == x and (not x or d["criterion"] == "배제기준 1" and d["evidence"] in title + "\n" + abstract)
+    assert A.publication_type(title, abstract, ["In vitro studies"]) is None         # 배제기준에 없으면 쓰지 않는다
+
+
+def test_compare_with_my_labels():
+    r = recs(40)
+    lab = A.match_labels(r, [f"study {i}." if i else "Study 0" for i in range(40)], ["O" if i % 2 else "X" for i in range(39)] + ["?"])
+    assert len(lab) == 39 and lab[1] == "O"
+    rows = A.pick_for_test(lab, 20)
+    assert len(rows) == 20 and sum(lab[i] == "O" for i in rows) == 10 and rows == A.pick_for_test(lab, 20)
+    st = A.run(r.iloc[rows].reset_index(drop=True), PICO, "m", None, ask=fake)
+    c = A.compare(r, lab, rows, st)
+    assert c["recall"] == 1 and c["OO"] == 10 and c["XX"] == 10 and c["recall_low"] == pytest.approx(0.05 ** 0.1)
+    wrong = {i: "O" for i in rows}
+    assert len(A.compare(r, wrong, rows, st)["missed"]) == 10

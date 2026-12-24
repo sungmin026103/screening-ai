@@ -1,7 +1,7 @@
 """AI O/X 판정을 실제 Ollama 모델로 재 본다: python tools/bench_ai_screening.py qwen2.5:7b [다른 모델 ...] [A B C]
 
 직접 지어낸 가상 초록이다. A(30편)·B(20편)는 프롬프트를 고칠 때 본 세트,
-C(16편)는 다른 주제의 확인용 세트다. C의 결과를 보고 프롬프트를 고쳤다면 새 확인용 세트를 만든다. 모델·프롬프트를 비교하는 용도이고, 실제 문헌에서의 성능을 뜻하지 않는다.
+C(16편)는 2026-12-c까지의 확인용, D(20편)는 2026-12-d의 확인용 세트다. 결과를 보고 고쳤다면 새 확인용 세트를 만든다. 모델·프롬프트를 비교하는 용도이고, 실제 문헌에서의 성능을 뜻하지 않는다.
 """
 import sys
 import time
@@ -91,7 +91,31 @@ CASES_C = [
     ("X", "Trimethylamine N-oxide promotes thrombosis in mice", "Mice were injected with trimethylamine N-oxide and time to carotid occlusion was measured."),
     ("X", "Speech recognition in noisy rooms", "A neural network was trained to recognize speech recorded in noisy rooms."),
 ]
-SETS = {"A": (PICO, CASES), "B": (PICO_B, CASES_B), "C": (PICO_C, CASES_C)}
+PICO_D = {"population": "Rodents with diet-induced obesity (high-fat or Western diet)", "intervention": "Carotenoids (e.g. astaxanthin, fucoxanthin, lycopene, lutein, beta-carotene)",
+          "exclusion_criteria": "Review articles\nStudies in humans\nCell culture only\nConference protocol or study protocol"}
+CASES_D = [
+    ("O", "Fucoxanthin suppresses weight gain", "C57BL/6J mice were fed a high-fat diet with or without fucoxanthin for 8 weeks. Epididymal fat mass and plasma leptin were lower with fucoxanthin."),
+    ("O", "Tomato oleoresin and hepatic steatosis", "Rats consuming a 60% kcal fat diet were given tomato oleoresin standardized to lycopene. Liver triglycerides fell by one third."),
+    ("O", "Xanthophyll-rich marigold extract in obese mice", "Mice made obese with a Western diet received marigold extract containing lutein and zeaxanthin. Glucose tolerance was unchanged."),
+    ("O", "Retinal protection by a red pigment from Haematococcus", "Obese mice on a high-fat diet were supplemented with Haematococcus pluvialis extract rich in astaxanthin. Retinal inflammation was attenuated."),
+    ("O", "Gut microbiota and beta-carotene", "High-fat-fed Sprague-Dawley rats received beta-carotene by gavage for ten weeks. Cecal short-chain fatty acids increased."),
+    ("O", "Bacterioruberin from halophilic archaea reduces adiposity", "The C50 carotenoid bacterioruberin was administered orally to mice with obesity induced by a high-fat diet. Adipocyte size was reduced."),
+    ("O", "Apo-10'-lycopenoic acid and inflammation", "Mice fed a high-fat diet were supplemented with a lycopene metabolite, apo-10'-lycopenoic acid. Hepatic SIRT1 activity rose."),
+    ("X", "Astaxanthin in overweight adults", "Twenty-three overweight adults took 5 or 20 mg astaxanthin daily for three weeks. Plasma isoprostanes declined."),
+    ("X", "Fucoxanthin in 3T3-L1 adipocytes", "3T3-L1 preadipocytes were differentiated in the presence of fucoxanthin. Lipid accumulation decreased in a dose-dependent manner."),
+    ("X", "Resveratrol and high-fat diet", "Mice on a high-fat diet received resveratrol for 12 weeks. Insulin sensitivity improved."),
+    ("X", "Lycopene and prostate tumors", "Nude mice bearing prostate cancer xenografts were fed lycopene. Tumor volume was reduced. Animals received standard chow."),
+    ("X", "Carotenoids and obesity: current knowledge", "In this review we discuss how dietary carotenoids influence adipose tissue biology in animals and humans."),
+    ("X", "Carotenoid content of maize lines", "Beta-carotene and lutein were quantified in 200 maize inbred lines by HPLC."),
+    ("X", "Sleeve gastrectomy in obese rats", "Rats with diet-induced obesity underwent sleeve gastrectomy or sham surgery. Food intake was recorded for 60 days."),
+    ("X", "Serum carotenoids and metabolic syndrome", "Serum carotenoid concentrations were inversely associated with metabolic syndrome in a cross-sectional survey of 4,500 adults."),
+    ("X", "Astaxanthin and exercise endurance", "Lean mice fed standard chow received astaxanthin and swam to exhaustion. Time to fatigue was prolonged."),
+    ("X", "Dietary salt and blood pressure", "Dahl salt-sensitive rats were fed 8% sodium chloride for four weeks and blood pressure was measured by telemetry."),
+    ("X", "Carotenoid pigmentation in salmon", "Atlantic salmon were fed diets with canthaxanthin or astaxanthin and flesh color was scored."),
+    ("X", "Bariatric outcomes registry", "Data from a national registry of bariatric surgery were analyzed for complications."),
+    ("X", "High-fat diet alters hepatic clock genes", "Mice fed a high-fat diet showed phase shifts in hepatic clock gene expression. No supplement was tested."),
+]
+SETS = {"A": (PICO, CASES), "B": (PICO_B, CASES_B), "C": (PICO_C, CASES_C), "D": (PICO_D, CASES_D)}
 
 
 def bench(model: str, name: str) -> dict:

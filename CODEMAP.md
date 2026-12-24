@@ -147,6 +147,7 @@
 |---|---|---|---|
 | 표에서 '평균 ± 오차' 칸 읽기(AI 없음), 원본 그림 대조(OCR) | pdf_tables.py | `find_tables`, `ocr_check`, `render` | tests/test_pdf_tables.py; 실제 논문 정확도 `tools/bench_pdf_tables.py` (GitHub Actions `pdf-bench`) |
 | 표 → 메타분석 행: n·SD/SEM 판정, 군 짝짓기, 이상값 검사, 확인한 행만 엑셀 | data_extraction.py | `build`, `pick_n`, `dispersion`, `suggest_pairs`, `sanity`, `ready`, `workbook` | tests/test_data_extraction.py |
+| PDF 지표 추출 화면(원본 표에 네모 표시 → 확인 → 메타분석) | data_extract_page.py | `read_paper`, `render`, `confirmed` | tests/app/test_data_extract_page.py |
 
 ## Windows 설치판
 

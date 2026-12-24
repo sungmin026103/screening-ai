@@ -44,7 +44,8 @@ AI(Claude·Codex 등)가 이 저장소를 고칠 때 **매번 먼저 읽는 파�
 ## 알려진 문제
 
 - `figure_auto`: 흰 막대 + 위쪽만 SEM인 막대그래프에서 오차를 0.19로 읽음(정답 1.1). `tests/test_selftests.py`에 strict xfail로 등록 — 고치면 그 표시를 지운다.
-- PDF 분석은 정규식 기반이며 표(Table) 안의 수치는 읽지 않는다. 실제 논문 기준 정확도는 아직 측정 전(정답 있는 PDF 세트 필요).
+- PDF 기본정보(동물종·주령·용량 등, `pdf_analyzer.py`)는 정규식 기반이고 실제 논문 기준 정확도는 아직 측정 전.
+- 표 수치(`pdf_tables.py`)는 PMC 논문 XML을 정답으로 채점한다(`pdf-bench`). 군·지표 연결은 100%가 아니므로 화면의 '확인' 절차를 없애지 않는다. 평균과 ±가 두 줄로 나뉜 표, ± 글자가 깨진 PDF는 읽지 못한다.
 
 ## 테스트 지도
 
@@ -58,6 +59,7 @@ AI(Claude·Codex 등)가 이 저장소를 고칠 때 **매번 먼저 읽는 파�
 | 검색식(PRESS 2015) | `tests/test_search_builder.py` |
 | Methods 초안 | `tests/test_methods_writer.py` |
 | AI O/X 판정 | `tests/test_ai_screening.py` (실제 모델 정확도: `tools/bench_ai_screening.py`, GitHub Actions `ai-bench`) |
+| PDF 표·지표 추출 | `tests/test_pdf_tables.py`, `tests/test_data_extraction.py`, `tests/app/test_data_extract_page.py` (실제 논문: `tools/bench_pdf_tables.py`) |
 | PRISMA·휴지통·백업·글꼴 | `tests/test_prisma_export.py` |
 | 주소·메뉴·내보내기 | `tests/app/test_site_features.py` |
 | 가능성 예측 | `tests/feasibility/` |

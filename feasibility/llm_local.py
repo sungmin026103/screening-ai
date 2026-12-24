@@ -56,7 +56,7 @@ def ollama_models(timeout: float = 1.5) -> list[str]:
 def ollama_judge(prompt: str, model: str, system: str | None = None, timeout: int = 300, fmt="json"):
     """fmt: "json" 또는 JSON 스키마(dict) — 스키마를 주면 Ollama가 그 구조로만 답하게 한다."""
     msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
-    req_body = {"model": model, "messages": msgs, "stream": False, "format": fmt,
+    req_body = {"model": model, "messages": msgs, "stream": False, "format": fmt, "keep_alive": "30m",
                 "options": {"temperature": 0, "num_ctx": num_ctx()}}
     if model.startswith("qwen3"):
         req_body["think"] = False              # 생각 과정을 끄지 않으면 CPU에서 몇 분씩 걸린다

@@ -20,7 +20,7 @@ import pandas as pd
 from feasibility import llm_local as LL
 from ma_core import normalize
 
-PROMPT_VERSION = "2026-12-c"
+PROMPT_VERSION = "2026-12-d"
 STATE_KEY = "ai_screen"
 SAVE_EVERY = 10
 MAX_FAILS = 5
@@ -54,8 +54,8 @@ CONFIRM_SCHEMA = _schema({"quote": {"type": "string"}, "studied": {"type": "stri
 def build_prompt(title: str, abstract: str, pico: dict, exclusions: list[str]) -> str:
     ex = "\n".join(f"{i}. {e}" for i, e in enumerate(exclusions, 1)) or "(none)"
     return (
-        f"TITLE: {title}\nABSTRACT: {abstract}\n\n"
-        "Compare this record with a systematic review.\n"
+        # 기준을 앞에, 문헌을 뒤에: 앞부분이 같으면 Ollama가 다시 읽지 않아 빨라진다
+        "Compare the record at the end with a systematic review.\n"
         f"POPULATION wanted: {pico.get('population', '')}\n"
         f"INTERVENTION wanted: {pico.get('intervention', '')}\n"
         f"EXCLUSION criteria:\n{ex}\n\n"
@@ -70,7 +70,8 @@ def build_prompt(title: str, abstract: str, pico: dict, exclusions: list[str]) -
         "intervention.answer: same rule for the wanted intervention; 'no' if none was given or it is a different kind.\n"
         "exclusions: one entry per exclusion criterion, in order. quote: the exact words that show what kind of study or "
         "treatment this is with regard to that criterion. applies: 'yes' only if the criterion clearly describes this "
-        "record, otherwise 'no'."
+        "record, otherwise 'no'.\n\n"
+        f"TITLE: {title}\nABSTRACT: {abstract}"
     )
 
 
@@ -130,12 +131,41 @@ def decide(raw: dict, source: str, exclusions: list[str]) -> dict:
     return {"decision": "?", "criterion": "", "reason": "제목·초록만으로 판단하기 어려움", "evidence": ""}
 
 
+# 글의 종류(리뷰·계획서)는 주제와 상관없이 같은 말로 드러나므로 AI 대신 규칙으로 찾는다: (배제기준의 말, 제목, 초록)
+PUBTYPES = [
+    (r"review|meta-?\s?analy|리뷰|고찰|종설|메타\s?분석",
+     r"\b(?:systematic|narrative|scoping|literature|umbrella|critical|mini|comprehensive|integrative)[\s-]*(?:literature\s)?review\b|:\s*an?\s(?:\w+\s){0,2}review\b"
+     r"|\ba review of\b|\bmeta-?analysis\b",
+     r"\b(?:this|the present|our|the current)\s(?:\w+\s){0,2}(?:review|meta-analysis)\b|\bwe\s(?:\w+\s)?review\b"
+     r"|\bwe\s(?:performed|conducted|undertook)\sa\s(?:\w+\s){0,3}(?:review|meta-analysis)\b"),
+    (r"protocol|프로토콜|계획서", r"\b(?:study|trial|review)?\s?protocol\b(?!\s+(?:for|of)\s+(?:extract|isolat|prepar))",
+     r"\b(?:this|study|trial)\sprotocol\b"),
+]
+
+
+def publication_type(title: str, abstract: str, exclusions: list[str]) -> dict | None:
+    """리뷰·계획서를 배제하기로 했고, 제목이나 초록이 스스로 그렇다고 밝히면 X(근거 문구 포함)."""
+    for num, ex in enumerate(exclusions, 1):
+        for crit, in_title, in_abstract in PUBTYPES:
+            if not re.search(crit, ex, re.I):
+                continue
+            m = re.search(in_title, title, re.I) or re.search(in_abstract, abstract, re.I)
+            if m:
+                src = title if re.search(in_title, title, re.I) else abstract
+                return {"decision": "X", "criterion": f"배제기준 {num}", "reason": ex[:200],
+                        "evidence": src[max(0, m.start() - 40):m.end() + 40].strip()}
+    return None
+
+
 def judge(title, abstract, pico: dict, exclusions: list[str], model: str, ask=None) -> dict | None:
     """한 편 판정. 제외(X)는 반대쪽에서 한 번 더 물어 같은 답일 때만 확정한다.
     LLM이 응답하지 않으면 None(저장하지 않고 다음에 다시)."""
     title, abstract = _s(title), _s(abstract)
     if len(abstract) < 40:
-        return {"decision": "?", "criterion": "", "reason": "초록 없음", "evidence": ""}
+        return publication_type(title, "", exclusions) or {"decision": "?", "criterion": "", "reason": "초록 없음", "evidence": ""}
+    kind = publication_type(title, abstract, exclusions)
+    if kind:
+        return kind
     ask = ask or LL.ollama_judge
     raw = ask(build_prompt(title, abstract, pico, exclusions), model, system=SYSTEM, timeout=300,
               fmt=_screen_schema(len(exclusions)))
@@ -263,6 +293,45 @@ def counts(records: pd.DataFrame, state: dict | None) -> dict:
     return {"total": len(records), "judged": len(cur), "O": fin.count("O"), "X": fin.count("X"), "?": fin.count("?"),
             "X_ai": sum(d["decision"] == "X" and final(d) == "X" for d in cur),
             "X_human": sum(d["decision"] != "X" and final(d) == "X" for d in cur)}
+
+
+def match_labels(records: pd.DataFrame, titles, labels) -> dict[int, str]:
+    """사람이 이미 판정한 표(제목, O/X)를 프로젝트 문헌과 제목으로 맞춘다 → {행 위치: 'O'|'X'}. 서로 다르게 적힌 제목은 뺀다."""
+    yes, no = {"o", "1", "1.0", "include", "included", "포함", "y", "yes"}, {"x", "0", "0.0", "exclude", "excluded", "제외", "배제", "n", "no"}
+    lab: dict[str, set] = {}
+    for t, v in zip(titles, labels):
+        v = _s(v).lower()
+        if _s(t) and (v in yes or v in no):
+            lab.setdefault(normalize(_s(t)), set()).add("O" if v in yes else "X")
+    return {i: next(iter(lab[k])) for i, k in enumerate(normalize(_s(t)) for t in records["title"]) if len(lab.get(k, ())) == 1}
+
+
+def pick_for_test(labels: dict[int, str], n: int, seed: int = 42) -> list[int]:
+    """적격은 있는 대로(최대 n/2), 나머지는 부적격에서 무작위."""
+    o = pd.Series([i for i, v in labels.items() if v == "O"], dtype=object)
+    x = pd.Series([i for i, v in labels.items() if v == "X"], dtype=object)
+    a = o.sample(min(len(o), n // 2), random_state=seed) if len(o) else o
+    b = x.sample(min(len(x), n - len(a)), random_state=seed) if len(x) else x
+    return sorted([*a, *b])
+
+
+def compare(records: pd.DataFrame, labels: dict[int, str], rows: list[int], state: dict) -> dict:
+    """사람 판정과 AI 판정(사람이 고치기 전) 비교. ?는 사람이 다시 읽으므로 놓친 것이 아니다."""
+    from scipy.stats import beta
+    keys, dec = record_keys(records), state["decisions"]
+    out = {f"{h}{a}": 0 for h in "OX" for a in "OX?"}
+    missed = []
+    for i in rows:
+        d = dec.get(keys[i])
+        if d:
+            out[labels[i] + d["decision"]] += 1
+            if labels[i] == "O" and d["decision"] == "X":
+                missed.append(keys[i])
+    n, k = sum(out["O" + a] for a in "OX?"), out["OO"] + out["O?"]
+    x = sum(out["X" + a] for a in "OX?")
+    out.update(n_o=n, n_x=x, recall=k / n if n else None, recall_low=float(beta.ppf(0.05, k, n - k + 1)) if n and k else 0.0,
+               saved=out["XX"] / x if x else None, missed=missed)
+    return out
 
 
 def make_check(state: dict, n: int = 100, seed: int = 42) -> None:
