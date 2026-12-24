@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 NUM = r"[-−–]?\s?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.·]\d+)?|\.\d+)"
 PM = r"(?:±|\+\s?/\s?[-−–]|\+[-−–]|∓)"
 MARK = r"(?:\s*(?:[*#†‡§¶$&^@]+|[a-zA-Z]{1,3}(?:,[a-zA-Z])*|,))*"
-VALUE = re.compile(rf"({NUM})\s*{PM}\s*({NUM})\s*%?({MARK})")
+VALUE = re.compile(rf"({NUM})\s*{PM}\s*({NUM})\s*%?({MARK}(?:\s*[(\[][^()\[\]]{{1,40}}[)\]])?{MARK})")     # 뒤의 (범위)·(n=6)까지
 PAREN = re.compile(rf"({NUM})\s*\(\s*({NUM})\s*\)({MARK})")
 SIX = re.compile(rf"({NUM}) 6 ({NUM})({MARK})")          # 옛 PDF: ± 글자가 6으로 저장된 경우
 CAPTION = re.compile(r"^(?:Supplementary\s+)?Table\s*(\d+|[IVX]+|S\d+)\b\s*[.:|]?", re.I)
@@ -272,16 +272,19 @@ def _page_tables(page, no: int, six: bool) -> list[Table]:
                     side = side[:k]
                     break
             text = " ".join(x["text"] for x in side)
-            if CAPTION.match(text):
+            if CAPTION.match(text) and not re.match(r"^\w+\s*\w+\s*(?:[,;)]|(?:shows?|presents?|summari[sz]es|lists?|and|indicates?|illustrates?|displays?|"
+                                                    r"reports?|provides?|describes?|contains?|demonstrates?|in|were|was|are|is|also)\b)", text):
                 caps.append((li, w["x0"], side[-1]["x1"], CAPTION.match(text).group(1), w["top"]))
     out = []
     for ci, (li, x0, x1, name, top) in enumerate(caps):
         # 이 표의 가로 범위: 가운데를 가로지르는 가로줄이나, 좌우 같은 줄에 값이 있으면 전체 폭
         below = [r for r in rules if top < r[2] < top + 260]
         nxt = min((c[4] for c in caps if c[4] > top + 3), default=float(page.height))
-        wide = any(r[0] < mid - 30 and r[1] > mid + 30 for r in below if r[2] < nxt) or (x0 < mid - 30 and x1 > mid + 30)
+        # 다른 표·쪽 장식의 가로줄에 속지 않게: 제목과 같은 곳에서 시작하거나(왼쪽 정렬) 제목이 가운데 놓인 경우만
+        wide = any(r[0] < mid - 30 and r[1] > mid + 30 and (r[0] <= x0 + 40 if x0 < mid - 30 else abs((x0 + x1) / 2 - mid) < 25)
+                   for r in below if r[2] < nxt) or (x0 < mid - 30 and x1 > mid + 30)
         beside = any(c is not caps[ci] and abs(c[4] - top) < 60 and (c[1] > mid - 30) != (x0 > mid - 30) for c in caps)
-        if not wide and not beside:                              # 제목은 짧아도 값이 가운데 너머까지 이어지는 표
+        if not wide and not beside and (x0 < mid - 30 or abs((x0 + x1) / 2 - mid) < 25):                              # 제목은 짧아도 값이 가운데 너머까지 이어지는 표
             both = one = 0
             for ln in lines[li:li + 40]:
                 if min(w["top"] for w in ln) >= nxt - 1:
@@ -324,7 +327,7 @@ def _build(lines, name, no, rules, six) -> Table | None:
     if not vi:
         return None
     first, last = vi[0], vi[0]
-    if first > 14:                                               # 캡션과 너무 멀다 → 본문에서 표를 언급한 줄
+    if first > 30:                                               # 캡션과 너무 멀다 → 본문에서 표를 언급한 줄
         return None
     for i in vi[1:]:                                             # 값 없는 줄이 5줄 넘게 이어지면 표가 끝난 것
         gap = [r for r in rows[last + 1:i]]
@@ -351,10 +354,13 @@ def _build(lines, name, no, rules, six) -> Table | None:
                                    [v for v, r in zip(y, body) if any(s.values for s in r)][1:])]
     pitch = sorted(pitch)[len(pitch) // 2] if pitch else 0
     out_rows, section, pending, cur_headers = [], "", [], None
+    lx = _label_x(body, xl)
     for k, r in enumerate(body):
         vals = [s for s in r if s.values]
         rest = [s for s in r if not s.values]
         labels = [s for s in rest if s.mid < xl]
+        outer = [s for s in labels if s.x1 < lx - 1]             # 이름 칸보다 왼쪽: 묶음 이름이거나 옆에 붙은 표 제목
+        labels = [s for s in labels if s not in outer]
         if not vals:
             over = [s for s in rest if s.mid >= xl]
             if len(over) >= max(2, len(cols) / 2) and not any(re.fullmatch(r"[\d.,<>=\s]+", s.text) for s in over):
@@ -381,6 +387,8 @@ def _build(lines, name, no, rules, six) -> Table | None:
             label = _join([pending.pop(), label])
         if pending:
             section, pending = _join(pending), []
+        if outer:
+            section = _join(s.text for s in outer)
         cells = {}
         for s in vals:
             m = s.values[0]
@@ -400,6 +408,21 @@ def _build(lines, name, no, rules, six) -> Table | None:
         notes.append(text)
     return Table(no, name, caption, _join(notes)[:1500], headers, out_rows, _bbox(lines[:last + 1 + min(len(notes), 4)]), flags,
                  stub_head)
+
+
+def _label_x(body, xl) -> float:
+    """행 이름 칸이 시작하는 x. 왼쪽 글자 칸이 여러 줄로 서 있으면 거의 모든 값 줄에 있는 것 중 가장 왼쪽."""
+    vrows = [[s for s in r if not s.values and s.mid < xl] for r in body if any(s.values for s in r)]
+    bands: list[list[float]] = []
+    for s in sorted((s for r in vrows for s in r), key=lambda s: s.x0):
+        if bands and s.x0 < bands[-1][1]:
+            bands[-1][1] = max(bands[-1][1], s.x1)
+        else:
+            bands.append([s.x0, s.x1])
+    for a, b in bands:
+        if sum(any(a <= s.mid <= b for s in r) for r in vrows) >= 0.8 * len(vrows):
+            return a
+    return 0.0
 
 
 def _overlaps_any(s, cols) -> bool:
@@ -423,6 +446,11 @@ def _headers(hrows, cols, rules, xl) -> list[str]:
         segs = [p for s in r if s.x1 >= xl - 2 or _overlaps_any(s, cols) for p in _split_header(s, cols)
                 if not MARKS_ONLY.fullmatch(p.text)]
         where = [_header_cols(s, cols, rules) for s in segs]
+        if len(segs) == 1 and len(where[0]) < len(cols) and len(cols) > 2 and k + 1 < len(hrows) \
+                and abs(segs[0].mid - (cols[0][0] + cols[-1][1]) / 2) < 0.12 * (cols[-1][1] - cols[0][0]):
+            low = _headers(hrows[k + 1:], cols, rules, xl)       # 표 가운데 놓인 머리글 하나('Groups')는 모든 열에
+            if all(low) and len(set(low)) == len(low):
+                where = [list(range(len(cols)))]
         chunk = len(cols) // len(segs) if segs else 0
         # 묶음 머리글(가로줄 없음): 아래 머리글이 같은 순서로 되풀이되면 열을 똑같이 나눈다. 가운데가 맞을 때만
         if 1 < len(segs) < len(cols) and len(cols) % len(segs) == 0 and all(len(w) <= 1 for w in where) and k + 1 < len(hrows):

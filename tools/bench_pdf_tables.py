@@ -140,12 +140,13 @@ def truth(xml):
     """[(행 이름, 열 이름, 평균, 오차)]"""
     out = []
     for ti, tab in enumerate(ET.fromstring(xml).iter("table")):
-        grid, heads = [], 0
+        grid, heads, r = [], 0, -1
         for part in ("thead", "tbody"):
             for sec in tab.iter(part):
                 for tr in sec.iter("tr"):
-                    r = len(grid)
-                    grid.append({})
+                    r += 1
+                    if len(grid) <= r:                           # 위 행의 rowspan이 이미 만들어 둔 줄이면 그대로 쓴다
+                        grid.append({})
                     heads += part == "thead"
                     c = 0
                     for td in tr:
@@ -252,11 +253,12 @@ def main(which, n):
             k = (norm(c.mean_text), norm(c.disp_text))
             hs = r.headers or t.headers
             if k not in nums:
-                bad.append(("숫자", c.raw, r.label, hs[i]))
+                bad.append(("숫자", c.raw, r.label, hs[i], "XML 예", [w[2:4] for w in want[:3]]))
                 continue
             good += 1
             rank = {"맞음": 0, "모름": 1, "틀림": 2}
-            row, col, lab, head = min(((linked(f"{r.section} {r.label} {' '.join(r.texts.values())}", lab, labs[ti]),
+            row, col, lab, head = min(((min((linked(x, lab, labs[ti]) for x in (r.label, f"{r.section} {r.label} {' '.join(r.texts.values())}")),
+                                            key=rank.get),
                                         linked(hs[i], head, heads_[ti]), lab, head) for lab, head, ti in nums[k]),
                                       key=lambda x: rank[x[0]] + rank[x[1]])
             full += row == col == "맞음"
@@ -287,6 +289,11 @@ def main(which, n):
             with pdfplumber.open(io.BytesIO(p[1])) as pdf:
                 tx = [(i + 1, (g.extract_text() or "").count("±"), len(g.images), re.findall(r"^.{0,3}T(?:able|ABLE).{0,40}", g.extract_text() or "", re.M)[:3])
                       for i, g in enumerate(pdf.pages)]
+                found = {t.page for t in tabs}
+                for i, g in enumerate(pdf.pages):
+                    if i + 1 not in found and (g.extract_text() or "").count("±") > 8:
+                        for ln in [x for x in T._lines(g) if any("±" in w["text"] or w["text"].startswith("Table") for w in x)][:5]:
+                            print("        놓친 쪽", i + 1, " | ".join(f"{q.text[:40]}@{q.x0:.0f}-{q.x1:.0f}" for q in T._segments(ln, T.VALUE)))
             print("      많이 놓침:", [(t.page, t.name, len(t.rows), t.flags) for t in tabs][:6], [x for x in tx if x[1] > 3 or x[3]][:8])
     print("건너뜀", skipped)
     g = max(tot["읽은칸"], 1)

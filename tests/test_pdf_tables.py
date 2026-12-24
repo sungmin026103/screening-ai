@@ -113,3 +113,13 @@ def test_ocr_agrees_and_detects_mismatch():
     assert T.ocr_check(data, 1, cells) == ["same"] * 4
     cells[0].disp_text = "3.02"
     assert T.ocr_check(data, 1, cells)[0] == "diff"
+
+
+def test_range_after_value_is_ignored_and_n_kept_in_raw():
+    rows = [("Weight", ["45.0 ± 8.0 (40–60)", "53.6 ± 6.7 (n=5)"])]
+    c = one(make(rows, xs=X[:2], heads=("C", "T"), spans=())).rows[0].cells
+    assert (c[0].mean, c[0].disp, c[1].disp) == (45, 8, 6.7) and "n=5" in c[1].raw
+
+
+def test_sentence_starting_with_table_is_not_a_caption():
+    assert T.find_tables(make(ROWS, caption="Table 2 shows the muscle weight of all groups"))[0] == []
