@@ -235,6 +235,7 @@ def main(which, n):
             continue
         want = truth(p[0])
         t0 = time.time()
+        T.DEBUG.clear()
         try:
             tabs, warns = T.find_tables(p[1])
         except Exception as e:
@@ -252,8 +253,10 @@ def main(which, n):
         for t, r, i, c in got:
             k = (norm(c.mean_text), norm(c.disp_text))
             hs = r.headers or t.headers
+            if k not in nums:                                    # 정렬용 숨은 숫자가 뒤에 붙은 XML('3.56' + '118…')
+                k = next((q for q in nums if q[0] == k[0] and q[1].startswith(k[1]) and q[0].startswith(q[1][len(k[1]):] or "!")), k)
             if k not in nums:
-                bad.append(("숫자", c.raw, r.label, hs[i], "XML 예", [w[2:4] for w in want[:3]]))
+                bad.append(("숫자", c.raw, r.label, hs[i], [w[2:4] for w in want[:3]]))
                 continue
             good += 1
             rank = {"맞음": 0, "모름": 1, "틀림": 2}
@@ -266,7 +269,7 @@ def main(which, n):
             if (row, col) != ("맞음", "맞음"):
                 bad.append((f"행{row} 열{col}", c.raw, f"{r.section} › {r.label}", hs[i], "정답", lab, head, t))
         seen = {(norm(c.mean_text), norm(c.disp_text)) for *_, c in got}
-        miss = sum(len(v) for k, v in nums.items() if k not in seen)
+        miss = sum(len(v) for k, v in nums.items() if k not in seen and not any(k[0] == a and k[1].startswith(b) for a, b in seen))
         tot["논문"] += 1
         clean += not bad
         for k, v in zip(("정답칸", "읽은칸", "숫자맞음", "행열까지맞음", "틀린연결", "표시없이틀림", "놓침"),
@@ -285,6 +288,7 @@ def main(which, n):
                 print("       머리글", t.headers, "|", t.caption[-80:], t.flags)
                 dump(p[1], t)
         if miss > 0.3 * len(want):
+            print("      이유:", T.DEBUG[-8:])
             import pdfplumber
             with pdfplumber.open(io.BytesIO(p[1])) as pdf:
                 tx = [(i + 1, (g.extract_text() or "").count("±"), len(g.images), re.findall(r"^.{0,3}T(?:able|ABLE).{0,40}", g.extract_text() or "", re.M)[:3])

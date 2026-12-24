@@ -20,6 +20,9 @@ MEAN_PAREN = re.compile(r"means?\s*(?:values?\s*)?\(\s*(?:±\s*)?(?:S\.?D|S\.?E|
 MEAN_SIX = re.compile(r"means?\s*(?:values?\s*)?6\s*(?:S\.?\s?D|S\.?\s?E|standard)", re.I)
 
 
+DEBUG: list[str] = []            # 표를 버린 이유(벤치마크가 출력)
+
+
 @dataclass
 class Cell:
     raw: str
@@ -275,6 +278,8 @@ def _page_tables(page, no: int, six: bool) -> list[Table]:
             if CAPTION.match(text) and not re.match(r"^\w+\s*\w+\s*(?:[,;)]|(?:shows?|presents?|summari[sz]es|lists?|and|indicates?|illustrates?|displays?|"
                                                     r"reports?|provides?|describes?|contains?|demonstrates?|in|were|was|are|is|also)\b)", text):
                 caps.append((li, w["x0"], side[-1]["x1"], CAPTION.match(text).group(1), w["top"]))
+            else:
+                DEBUG.append(f"p{no} 제목 아님: {text[:60]}")
     out = []
     for ci, (li, x0, x1, name, top) in enumerate(caps):
         # 이 표의 가로 범위: 가운데를 가로지르는 가로줄이나, 좌우 같은 줄에 값이 있으면 전체 폭
@@ -321,6 +326,7 @@ def _build(lines, name, no, rules, six) -> Table | None:
             value_re = SIX
             flags.append("이 PDF는 ± 기호가 6으로 저장돼 있습니다. 숫자를 원본과 꼭 대조하세요")
         else:
+            DEBUG.append(f"p{no} 표{name}: ± 없음 · {len(lines)}줄 · {plain[0][:50]}")
             return None
         rows = [_segments(ln, value_re) for ln in lines]
     vi = [i for i, r in enumerate(rows) if any(s.values for s in r)]
@@ -328,6 +334,7 @@ def _build(lines, name, no, rules, six) -> Table | None:
         return None
     first, last = vi[0], vi[0]
     if first > 30:                                               # 캡션과 너무 멀다 → 본문에서 표를 언급한 줄
+        DEBUG.append(f"p{no} 표{name}: 첫 값이 {first}줄 뒤")
         return None
     for i in vi[1:]:                                             # 값 없는 줄이 5줄 넘게 이어지면 표가 끝난 것
         gap = [r for r in rows[last + 1:i]]
@@ -362,7 +369,7 @@ def _build(lines, name, no, rules, six) -> Table | None:
         outer = [s for s in labels if s.x1 < lx - 1]             # 이름 칸보다 왼쪽: 묶음 이름이거나 옆에 붙은 표 제목
         labels = [s for s in labels if s not in outer]
         if not vals:
-            over = [s for s in rest if s.mid >= xl]
+            over = [s for s in rest if s.mid >= xl and not MARKS_ONLY.fullmatch(s.text)]
             if len(over) >= max(2, len(cols) / 2) and not any(re.fullmatch(r"[\d.,<>=\s]+", s.text) for s in over):
                 cur_headers = _headers([r], cols, rules, xl)     # 표 중간에 새 머리글
                 section, pending = _join(s.text for s in labels), []
@@ -437,7 +444,7 @@ def _is_header(r: list[Seg], cols, xl) -> bool:
     return any(s.x1 >= xl for s in r)
 
 
-MARKS_ONLY = re.compile(r"[\W_]*(?:[a-e](?:[,\s]+[a-e])*)?[\W_]*")
+MARKS_ONLY = re.compile(r"[\W_]*(?:[a-e]{1,4}(?:[,\s]+[a-e]{1,4})*)?[\W_]*")
 
 
 def _headers(hrows, cols, rules, xl) -> list[str]:
