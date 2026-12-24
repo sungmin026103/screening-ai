@@ -76,3 +76,10 @@ def test_varied_papers(name):
     for k, t in CASES[name].items():
         v = f[k]["value"].lower()
         assert (v == t.lower()) if k == "sex" else all(p.strip().lower() in v for p in t.split(";")), (k, v, t)
+
+
+def test_author_superscripts_misread_by_ocr():
+    """tesseract 5.5(Windows 설치판)는 위첨자 소속 번호를 " 나 ? 로 읽는다."""
+    from pdf_analyzer import _extract_first_author_from_text
+    text = 'Effects of astaxanthin\n\nJihoon Park", Minseo Kim?, Daniel R. Lee!\n\nAbstract. x'
+    assert _extract_first_author_from_text(text)[0] == "Park"

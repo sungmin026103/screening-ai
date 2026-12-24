@@ -268,7 +268,7 @@ def _field(value: str, confidence: float, evidence: str = "") -> ExtractionField
 def _surname_from_name_token(token: str) -> str | None:
     """'Smith J.' 또는 'J. Smith' 또는 'Smith, J.' 형태에서 성(surname)만 추출."""
     token = token.strip(" .,;")
-    token = re.sub(r"[\*\u2020\u2021\d\u00a0\u2019'!|¹²³⁴⁵⁶⁷⁸⁹⁰]+$", "", token).strip()  # 위첨자·소속번호(OCR이 ’·!로 읽는 1 포함) 제거
+    token = re.sub(r"[\*\u2020\u2021\d\u00a0\u2018\u2019\u201c\u201d'\"?!|¹²³⁴⁵⁶⁷⁸⁹⁰]+$", "", token).strip()  # 위첨자·소속번호(OCR이 ’·"·?·!로 읽는 것 포함) 제거
     token = re.sub(r"\s+[a-z](?:\s*,\s*[a-z])*\*?$", "", token).strip()  # Elsevier식 소속 문자 'Rossi a'
     if not token:
         return None
