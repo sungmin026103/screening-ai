@@ -49,6 +49,8 @@ class Table:
     rows: list[Row]
     bbox: tuple
     flags: list[str] = field(default_factory=list)
+    stub: str = ""              # 행 이름 칸들의 머리글(예: 'Parameter n')
+    rotate: int = 0             # 누운 표를 바로 세운 각도(좌표는 세운 뒤 기준)
 
 
 def to_float(s: str) -> float:
@@ -65,6 +67,7 @@ class Seg:
     bottom: float
     size: float
     values: list = field(default_factory=list)
+    words: list = field(default_factory=list)
 
     @property
     def mid(self):
@@ -114,8 +117,9 @@ def _segments(line: list[dict], value_re) -> list[Seg]:
             if gap < 0.75 * w["size"] or (joint and gap < 3 * w["size"]):
                 s.text += ("" if gap < 0.12 * w["size"] else " ") + t
                 s.x1, s.top, s.bottom = max(s.x1, w["x1"]), min(s.top, w["top"]), max(s.bottom, w["bottom"])
+                s.words.append(w)
                 continue
-        segs.append(Seg(t, w["x0"], w["x1"], w["top"], w["bottom"], w["size"]))
+        segs.append(Seg(t, w["x0"], w["x1"], w["top"], w["bottom"], w["size"], words=[w]))
     out: list[Seg] = []
     for s in segs:
         ms = list(value_re.finditer(s.text))
@@ -160,6 +164,33 @@ def _col_of(s: Seg, cols) -> int:
     return max(range(len(cols)), key=lambda i: _overlap(cols[i][0], cols[i][1], s.x0, s.x1))
 
 
+def _split_header(s: Seg, cols) -> list[Seg]:
+    """열 간격이 좁아 붙어 버린 머리글을 열 경계에서 나눈다. 나눈 조각이 저마다 자기 열 위에 있을 때만."""
+    on = [i for i, c in enumerate(cols) if _overlap(c[0], c[1], s.x0, s.x1) > 0]
+    if len(on) < 2 or len(s.words) < 2:
+        return [s]
+    mids = [(cols[a][1] + cols[b][0]) / 2 for a, b in zip(on, on[1:])]
+    if any(w["x0"] < m - 1 and w["x1"] > m + 1 and min(m - w["x0"], w["x1"] - m) > 0.35 * (w["x1"] - w["x0"])
+           for w in s.words for m in mids):
+        return [s]                                               # 경계 한가운데를 지나는 단어 → 여러 열에 걸친 머리글
+    parts: list[list[dict]] = [[] for _ in on]
+    for w in s.words:
+        c = (w["x0"] + w["x1"]) / 2
+        parts[sum(c > m for m in mids)].append(w)
+    if not all(parts):
+        return [s]
+    out = []
+    for i, ws in zip(on, parts):
+        x0, x1 = min(w["x0"] for w in ws), max(w["x1"] for w in ws)
+        if _overlap(cols[i][0], cols[i][1], x0, x1) < 0.4 * min(x1 - x0, cols[i][1] - cols[i][0]):
+            return [s]
+        out.append(Seg(" ".join(w["text"] for w in ws), x0, x1, s.top, s.bottom, s.size, words=ws))
+    # 조각 사이 간격이 보통 띄어쓰기보다 넓지 않으면 한 문장일 수 있다
+    gaps = [b.x0 - a.x1 for a, b in zip(out, out[1:])]
+    inner = [b["x0"] - a["x1"] for ws in parts for a, b in zip(ws, ws[1:])]
+    return out if min(gaps) > 1.25 * max(inner, default=0.2 * s.size) or min(gaps) > 0.5 * s.size else [s]
+
+
 def _header_cols(s: Seg, cols, rules) -> list[int]:
     """머리글 칸이 가리키는 열. 바로 아래 가로줄이 여러 열에 걸치면 그 열 전부."""
     for x0, x1, y in rules:
@@ -189,12 +220,39 @@ def find_tables(data: bytes, max_pages: int = 60) -> tuple[list[Table], list[str
         for no, page in enumerate(pdf.pages[:max_pages], 1):
             sideways = sum(1 for c in page.chars if not c.get("upright", True))
             if sideways > 0.5 * max(len(page.chars), 1) and sideways > 200:
-                warns.append(f"{no}쪽: 옆으로 누운 표는 읽지 못합니다. 직접 확인하세요.")
+                got = _sideways(data, no, six)
+                tables += got
+                if not got and CAPTION.search(page.extract_text() or "") is None and "elbaT" in re.sub(r"\s", "", page.extract_text() or ""):
+                    warns.append(f"{no}쪽: 옆으로 누운 표를 읽지 못했습니다. 직접 확인하세요.")
                 continue
             tables += _page_tables(page, no, six)
     if len(texts.strip()) < 200:
         warns.append("글자가 없는(스캔) PDF라 표를 읽지 못합니다. 직접 입력하세요.")
     return tables, warns
+
+
+def _sideways(data: bytes, no: int, six: bool) -> list[Table]:
+    """옆으로 누운 쪽을 바로 세워 읽는다."""
+    import pdfplumber
+    from pypdf import PdfReader, PdfWriter
+    for deg in (90, 270):
+        w = PdfWriter()
+        w.add_page(PdfReader(io.BytesIO(data)).pages[no - 1])
+        w.pages[0].rotate(deg)
+        buf = io.BytesIO()
+        w.write(buf)
+        with pdfplumber.open(io.BytesIO(buf.getvalue())) as pdf:
+            page = pdf.pages[0]
+            chars = [c for c in page.chars if c.get("upright", True)]
+            line = sorted(chars, key=lambda c: (round(c["top"]), c["x0"]))[:4000]
+            if len(chars) < 0.5 * len(page.chars) or "Table" not in "".join(c["text"] for c in line).replace("TABLE", "Table"):
+                continue                                         # 거꾸로 섰으면 'Table'이 읽히지 않는다
+            out = _page_tables(page, no, six)
+            for t in out:
+                t.rotate = deg
+            if out:
+                return out
+    return []
 
 
 def _page_tables(page, no: int, six: bool) -> list[Table]:
@@ -273,8 +331,13 @@ def _build(lines, name, no, rules, six) -> Table | None:
     while h0 < first and not _is_header(rows[h0], cols, xl):
         h0 += 1
     caption = _join(plain[:h0])
-    headers = _headers(rows[h0:first], cols, rules, xl)
-    stub_head = _join(s.text for r in rows[h0:first] for s in r if s.x1 < xl - 2 and not _overlaps_any(s, cols))
+    h1 = next((i for i in range(h0 + 1, first) if _is_data(rows[i], cols, xl)), first)     # ± 없는 값 줄부터는 머리글이 아니다
+    headers = _headers(rows[h0:h1], cols, rules, xl)
+    stub_head = _join(s.text for r in rows[h0:h1] for s in r if s.x1 < xl - 2 and not _overlaps_any(s, cols))
+    y = [min(s.top for s in r) for r in body]
+    pitch = [b - a for a, b in zip([v for v, r in zip(y, body) if any(s.values for s in r)],
+                                   [v for v, r in zip(y, body) if any(s.values for s in r)][1:])]
+    pitch = sorted(pitch)[len(pitch) // 2] if pitch else 0
     out_rows, section, pending, cur_headers = [], "", [], None
     for k, r in enumerate(body):
         vals = [s for s in r if s.values]
@@ -286,7 +349,18 @@ def _build(lines, name, no, rules, six) -> Table | None:
                 cur_headers = _headers([r], cols, rules, xl)     # 표 중간에 새 머리글
                 section, pending = _join(s.text for s in labels), []
             elif labels:
-                pending.append(_join(s.text for s in labels))
+                txt = _join(s.text for s in labels)
+                if MARKS_ONLY.fullmatch(txt):
+                    continue
+                prev = out_rows[-1] if out_rows and k and any(s.values for s in body[k - 1]) else None
+                nxt = body[k + 1] if k + 1 < len(body) else []
+                nxt_named = any(s.values for s in nxt) and any(not s.values and s.mid < xl for s in nxt)
+                close = pitch and y[k] - y[k - 1] < 0.85 * pitch if k else False
+                if prev is not None and nxt_named and (prev.label.endswith("-") or re.match(r"^[a-z(\[/%]", txt) or close):
+                    glue = "" if prev.label.endswith("-") else " "           # 앞 행 이름이 다음 줄로 이어짐
+                    prev.label = (prev.label.rstrip("-") if glue == "" else prev.label) + glue + txt
+                else:
+                    pending.append(txt)
             continue
         label = _join(s.text for s in labels[:1])
         texts = {i: s.text for i, s in enumerate(labels[1:])}
@@ -312,9 +386,8 @@ def _build(lines, name, no, rules, six) -> Table | None:
         if min(s.size for s in r) > size + 0.4 or CAPTION.match(text):
             break
         notes.append(text)
-    t = Table(no, name, caption, _join(notes)[:1500], headers, out_rows, _bbox(lines[:last + 1 + min(len(notes), 4)]), flags)
-    t.stub = stub_head
-    return t
+    return Table(no, name, caption, _join(notes)[:1500], headers, out_rows, _bbox(lines[:last + 1 + min(len(notes), 4)]), flags,
+                 stub_head)
 
 
 def _overlaps_any(s, cols) -> bool:
@@ -323,22 +396,42 @@ def _overlaps_any(s, cols) -> bool:
 
 def _is_header(r: list[Seg], cols, xl) -> bool:
     """값 열 위에 놓인 짧은 칸들이 있는 줄. 긴 문장(캡션 이어짐)은 아니다."""
-    if len(r) == 1 and len(r[0].text) > 45:
-        return False
-    if len(r) == 1 and r[0].x0 < xl - 5 and r[0].x1 > cols[0][1]:
-        return False
-    return any(s.mid >= xl - 5 for s in r)
+    if len(r) == 1 and len(_split_header(r[0], cols)) == 1:
+        if len(r[0].text) > 45 or r[0].x0 < xl - 5 and r[0].x1 > cols[0][1]:
+            return False
+    return any(s.x1 >= xl for s in r)
+
+
+MARKS_ONLY = re.compile(r"[\W_]*(?:[a-e](?:[,\s]+[a-e])*)?[\W_]*")
 
 
 def _headers(hrows, cols, rules, xl) -> list[str]:
     parts: list[list[str]] = [[] for _ in cols]
-    for r in hrows:
-        for s in r:
-            if s.x1 < xl - 2 and not _overlaps_any(s, cols):
-                continue
-            for i in _header_cols(s, cols, rules):
+    for k, r in enumerate(hrows):
+        segs = [p for s in r if s.x1 >= xl - 2 or _overlaps_any(s, cols) for p in _split_header(s, cols)
+                if not MARKS_ONLY.fullmatch(p.text)]
+        where = [_header_cols(s, cols, rules) for s in segs]
+        chunk = len(cols) // len(segs) if segs else 0
+        # 묶음 머리글(가로줄 없음): 아래 머리글이 같은 순서로 되풀이되면 열을 똑같이 나눈다. 가운데가 맞을 때만
+        if 1 < len(segs) < len(cols) and len(cols) % len(segs) == 0 and all(len(w) <= 1 for w in where) and k + 1 < len(hrows):
+            low = _headers(hrows[k + 1:], cols, rules, xl)
+            if all(low) and all(low[i] == low[i % chunk] for i in range(len(cols))):
+                spans = [(cols[j * chunk][0], cols[(j + 1) * chunk - 1][1]) for j in range(len(segs))]
+                if all(a - 3 <= s.mid <= b + 3 for s, (a, b) in zip(segs, spans)):
+                    where = [list(range(j * chunk, (j + 1) * chunk)) for j in range(len(segs))]
+        for s, w in zip(segs, where):
+            for i in w:
                 parts[i].append(s.text)
     return [_join(p) for p in parts]
+
+
+def _is_data(r: list[Seg], cols, xl) -> bool:
+    """± 가 없는 값 줄(범위·p값·점수). 이름이 있고 열 위 칸이 대부분 숫자. n을 적은 줄은 머리글로 본다."""
+    over = [s for s in r if s.mid >= xl - 2]
+    label = _join(s.text for s in r if s.mid < xl - 2)
+    num = [s for s in over if re.fullmatch(r"[<>=≤≥~\s]*[-−]?[\d.,]+(?:\s*[-–−]\s*[\d.,]+)?\s*%?[\W a-e]*", s.text)]
+    return bool(label) and len(over) >= 2 and len(num) >= 0.6 * len(over) \
+        and not re.match(r"^(n\b|no\.?\b|number|sample|dose|dosage|day|week|time)", label, re.I)
 
 
 def _bbox(lines) -> tuple:
@@ -349,11 +442,11 @@ def _bbox(lines) -> tuple:
 # ---------------------------------------------------------------------------
 # 원본 대조: 그림으로 다시 읽기(OCR), 화면에 보여 줄 표 그림
 # ---------------------------------------------------------------------------
-def render(data: bytes, page: int, bbox: tuple, marks: list[tuple] = (), scale: float = 2.2, pad: float = 8):
+def render(data: bytes, page: int, bbox: tuple, marks: list[tuple] = (), scale: float = 2.2, pad: float = 8, rotate: int = 0):
     """표 부분 그림(PIL). marks: [(bbox, 색)] 칸에 네모를 친다."""
     import pypdfium2 as pdfium
     from PIL import ImageDraw
-    im = pdfium.PdfDocument(data)[page - 1].render(scale=scale).to_pil().convert("RGB")
+    im = pdfium.PdfDocument(data)[page - 1].render(scale=scale, rotation=rotate).to_pil().convert("RGB")
     d = ImageDraw.Draw(im)
     for (x0, t, x1, b), color in marks:
         d.rectangle([(x0 - 2) * scale, (t - 1.5) * scale, (x1 + 2) * scale, (b + 1.5) * scale], outline=color, width=3)
@@ -362,13 +455,13 @@ def render(data: bytes, page: int, bbox: tuple, marks: list[tuple] = (), scale: 
                     min(im.width, int((x1 + pad) * scale)), min(im.height, int((b + pad) * scale))))
 
 
-def ocr_check(data: bytes, page: int, cells: list[Cell]) -> list[str]:
+def ocr_check(data: bytes, page: int, cells: list[Cell], rotate: int = 0) -> list[str]:
     """PDF에 저장된 글자와 눈에 보이는 글자가 같은지 그림에서 다시 읽어 비교: 'same' | 'diff' | 'unread'."""
     try:
         import pypdfium2 as pdfium
         import pytesseract
         scale = 5.0
-        im = pdfium.PdfDocument(data)[page - 1].render(scale=scale).to_pil().convert("L")
+        im = pdfium.PdfDocument(data)[page - 1].render(scale=scale, rotation=rotate).to_pil().convert("L")
     except Exception:
         return ["unread"] * len(cells)
     from PIL import ImageOps

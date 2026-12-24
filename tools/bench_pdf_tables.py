@@ -66,7 +66,13 @@ WORKS = {}                      # 주소별 성공/실패 수(계속 실패하�
 def paper(pmc):
     """(xml, pdf) 또는 오류 문자열."""
     try:
-        xml = get(f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmc}/fullTextXML")
+        for i in range(3):
+            try:
+                xml = get(f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmc}/fullTextXML", 30)
+                break
+            except TimeoutError:
+                if i == 2:
+                    raise
     except Exception as e:
         return f"xml {type(e).__name__} {e}"
     if b"<table-wrap" not in xml:
@@ -127,10 +133,15 @@ def truth(xml):
                             for j in range(cs):
                                 grid[r + i][c + j] = text(td)
                         c += cs
+        # tbody 맨 위에 머리글이 더 있는 논문: ± 값이 없는 앞줄도 머리글로
+        while heads < len(grid) and not any(T.VALUE.search(v) for v in grid[heads].values()) \
+                and len(set(grid[heads].values())) > 2 and not any(re.fullmatch(r"[<\d.\s–-]+", v or "x") for v in grid[heads].values()):
+            heads += 1
         for r in grid[heads:]:
             for c, v in r.items():
                 for m in T.VALUE.finditer(v):
                     head = " ".join(dict.fromkeys(grid[h].get(c, "") for h in range(heads)))
+                    head = re.sub(r"\(?(mean|±|S\.?E\.?M?|S\.?D)\)?\.?", " ", head)
                     out.append((r.get(0, ""), head, *(norm(m.group(i)) for i in (1, 2))))
     return out
 
@@ -144,8 +155,11 @@ def toks(s):
 
 
 def like(a, b):
-    a, b = toks(a), toks(b)
-    return not b or not a and not b or len(a & b) / max(len(b), 1) >= 0.6
+    """b(정답)의 단어가 a에 60% 이상. 띄어쓰기·줄바꿈 하이픈 차이는 봐준다."""
+    flat = re.sub(r"[^a-z0-9]", "", a.lower())
+    b = re.sub(r"\\documentclass.*?\\end\{document\}", " ", b)
+    want = toks(b)
+    return not want or sum(t in toks(a) or len(t) > 3 and t in flat for t in want) / len(want) >= 0.6
 
 
 def main(which, n):
@@ -153,7 +167,7 @@ def main(which, n):
     print("후보", len(pool), flush=True)
     tot = dict(논문=0, 정답칸=0, 읽은칸=0, 숫자맞음=0, 행열까지맞음=0, 놓침=0)
     skipped, clean = {}, 0
-    with ThreadPoolExecutor(12) as ex:
+    with ThreadPoolExecutor(5) as ex:
         fetched = list(ex.map(paper, pool))                      # 순서를 지켜 같은 논문이 뽑히게
     print("받기 끝", WORKS, flush=True)
     for pmc, p in zip(pool, fetched):
