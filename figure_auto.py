@@ -276,6 +276,78 @@ def _ocr_labels(im: Image.Image, ax: Axis, msgs: list) -> list:
     return out
 
 
+def _tick_label(gray, y: float, right: int, half: float):
+    """눈금 하나의 숫자 → (값, 원문) 또는 None. 소수점은 OCR이 자주 빠뜨려 1.5가 15가 되므로 점 모양으로 직접 찾는다."""
+    from scipy import ndimage
+    y0, y1 = max(0, int(y - half)), min(gray.shape[0], int(y + half) + 1)
+    ink = gray[y0:y1, :right] < 150
+    lab, n = ndimage.label(ink, structure=np.ones((3, 3), bool))
+    comps = [(sl[1].start, sl[1].stop, sl[0].start, sl[0].stop) for sl in ndimage.find_objects(lab)
+             if sl[0].start > 0 and sl[0].stop < y1 - y0]              # 위아래로 잘린 것은 이웃 글자
+    mid = y - y0
+    tall = [c for c in comps if c[2] <= mid <= c[3] and c[3] - c[2] >= 6]
+    if not tall:
+        return None
+    last = max(tall, key=lambda c: c[1])
+    H = last[3] - last[2]
+    group, left = [], last[1] + 1
+    for c in sorted(comps, key=lambda c: -c[1]):                      # 오른쪽 끝에서 왼쪽으로 붙어 있는 글자만
+        if c[1] > last[1] + 1:
+            continue
+        if left - c[1] > 0.7 * H:
+            break
+        group.append(c)
+        left = min(left, c[0])
+    base = last[3]
+    digits = [c for c in group if c[3] - c[2] >= 0.75 * H]
+    small = [c for c in group if c not in digits]
+    dots = [c for c in small if c[3] - c[2] <= 0.45 * H and c[1] - c[0] <= 0.4 * H and c[3] >= base - 0.2 * H and c[2] >= base - 0.4 * H]
+    minus = [c for c in small if c not in dots and c[1] - c[0] >= 1.5 * (c[3] - c[2]) and c[1] <= min(d[0] for d in digits) + 1]
+    if len(small) != len(dots) + len(minus) or len(dots) > 1 or len(minus) > 1 or max(c[3] - c[2] for c in digits) > 1.3 * H:
+        return None                                                   # 지수·%·잡음
+    digits.sort()
+    wide = [b_[0] - a_[1] for a_, b_ in zip(digits, digits[1:]) if not any(a_[1] - 1 <= d[0] <= b_[0] for d in dots)]
+    if wide and max(wide) > 0.32 * H:                                 # 넓은 틈: 흐려서 안 보이는 소수점일 수 있다
+        return None
+    x0, x1 = min(c[0] for c in group), last[1]
+    t, b = min(c[2] for c in digits), max(c[3] for c in group)
+    crop = Image.fromarray(np.clip(gray[y0 + t:y0 + b, x0:x1], 0, 255).astype(np.uint8))
+    f = 44.0 / H
+    crop = crop.resize((max(1, round(crop.width * f)), max(1, round(crop.height * f))), Image.LANCZOS)
+    page = Image.new("L", (crop.width + 60, crop.height + 40), 255)
+    page.paste(crop, (30, 20))
+    text = pytesseract.image_to_string(page, config="--psm 7 -c tessedit_char_whitelist=0123456789.,-")
+    num = re.sub(r"\D", "", text)
+    if not num or len(num) != len(digits):
+        return None
+    if dots:
+        k = sum(d[0] < dots[0][0] for d in digits)
+        if k == 0 or k == len(num):
+            return None
+        comma = dots[0][3] > base + 0.12 * H
+        num = num if comma and len(num) - k == 3 else num[:k] + "." + num[k:]
+    elif len(num) > 1 and num[0] == "0":
+        return None
+    return float(num) * (-1 if minus else 1), ("-" if minus else "") + num
+
+
+def _tick_labels(gray, ax: Axis) -> list:
+    """눈금마다 따로 읽은 숫자."""
+    if not HAS_OCR or len(ax.ticks) < 2:
+        return []
+    half = 0.5 * float(np.median(np.diff(sorted(ax.ticks))))
+    out = []
+    for t in ax.ticks:
+        right = ax.x0
+        if getattr(ax, "tick_side", "out") == "out":
+            while right > 1 and gray[int(round(t)), right - 1] < 200:
+                right -= 1
+        got = _tick_label(gray, t, right - 1, min(half, 0.06 * gray.shape[0] + 20))
+        if got:
+            out.append({"y": t, "v": got[0], "t": got[1], "h": 2 * half})
+    return out
+
+
 def _snap(labels, ticks):
     out = []
     for c in labels:
@@ -295,9 +367,10 @@ def _ransac(pts, log=False):
         return None
     vals = np.array([p[1] for p in P])
     rows = np.array([p[0] for p in P])
-    dv = np.diff(np.sort(vals))
-    step = float(np.median(dv[dv > 0])) if np.any(dv > 0) else 1.0
-    tol = 0.15 * step
+    gap = np.diff(np.unique(rows))
+    if not len(gap):
+        return None
+    gap = float(gap.min())                                 # 이웃 눈금 사이(px)
     best = None
     for i in range(len(P)):
         for j in range(i + 1, len(P)):
@@ -307,14 +380,14 @@ def _ransac(pts, log=False):
             if b >= 0:
                 continue
             a = vals[i] - b * rows[i]
-            inl = np.abs(a + b * rows - vals) <= tol
+            inl = np.abs(a + b * rows - vals) <= 0.15 * abs(b) * gap
             if best is None or inl.sum() > best[2].sum():
                 best = (a, b, inl)
     if best is None or best[2].sum() < 2:
         return None
     inl = best[2]
     b, a = np.polyfit(rows[inl], vals[inl], 1)
-    rmse = float(np.sqrt(np.mean((a + b * rows[inl] - vals[inl]) ** 2))) / step
+    rmse = float(np.sqrt(np.mean((a + b * rows[inl] - vals[inl]) ** 2))) / (abs(b) * gap)
     return float(a), float(b), inl, rmse
 
 
@@ -353,23 +426,25 @@ def calibrate(ax: Axis, labels: list, msgs: list) -> bool:
         n, _, log, (a, b, inl, rmse), used = lin[0]
     # 숫자가 없는 눈금도 같은 간격이면 써서 기울기를 더 정확히(라벨이 2~3개뿐인 그림)
     if not log and len(ax.ticks) >= 3:
-        vals_ = sorted({round(v, 10) for _r, v, _t in used})
-        dv_ = np.diff(vals_)
-        step = float(np.median(dv_[dv_ > 0])) if np.any(dv_ > 0) else None
-        if step:
-            P = []
-            for t_ in ax.ticks:
-                v_ = a + b * t_
-                vr = round(v_ / step) * step
-                if abs(v_ - vr) <= 0.2 * step:
-                    P.append((t_, vr))
-            if len(P) >= max(3, n):
-                b2, a2 = np.polyfit([p_[0] for p_ in P], [p_[1] for p_ in P], 1)
+        sp = float(np.median(np.diff(sorted(ax.ticks))))
+        r0 = next(r_ for (r_, _v, _t), k in zip(used, inl) if k)
+        on = [t_ for t_ in ax.ticks if abs((t_ - r0) / sp - round((t_ - r0) / sp)) <= 0.1]      # 같은 간격에 있는 눈금(숫자가 없어도)
+        if len(on) >= max(3, n):
+            # 값은 읽은 숫자에서, 위치는 모든 눈금에서: 칸 번호 → 값(숫자), 칸 번호 → 행(눈금)
+            k_of = lambda r_: round((r_ - r0) / sp)  # noqa: E731
+            lab_k = [(k_of(r_), v_) for (r_, v_, _t), k in zip(used, inl) if k]
+            if len({k for k, _ in lab_k}) >= 2:
+                q, p = np.polyfit([k for k, _ in lab_k], [v_ for _, v_ in lab_k], 1)
+                b2, a2 = np.polyfit(on, [p + q * k_of(t_) for t_ in on], 1)
                 if b2 < 0 and abs(b2 - b) / abs(b) < 0.05:
                     a, b = float(a2), float(b2)
     ax.a, ax.b, ax.log, ax.ocr_ok = a, b, log, True
     ax.labels = [p for p, k in zip(used, inl) if k] if len(inl) == len(used) else used
-    if n < len(pts):
+    own = {round(r_) for r_ in getattr(ax, "own", ())}
+    ax.doubt = n < 0.6 * len(pts) or sum(round(r_) in own for r_, _v, _t in ax.labels) < 3      # 모양까지 확인한 숫자 3개 이상
+    if ax.doubt:
+        msgs.append(f"축을 눈금 {n}개로만 맞췄습니다. 초록 숫자가 그림의 눈금과 같은지 꼭 보고, 다르면 눈금 값을 직접 넣으세요.")
+    elif n < len(pts):
         msgs.append(f"눈금 숫자 {len(pts)}개 중 {n}개로 축을 맞췄습니다(나머지는 잘못 읽었거나, 중간이 끊긴 축일 수 있음).")
     return True
 
@@ -472,6 +547,7 @@ def _find_bars(ink, dark, rgb, ax: Axis):
     bars = [(s + x_from, e + x_from) for s, e in _runs(h[x_from:x_to + 1] >= min_h) if e - s + 1 >= min_w]
     # 붙어 있는 막대 나누기: 윗변 높이 변화 또는 색 변화
     out = []
+    usual = float(np.median([e - s + 1 for s, e in bars])) if len(bars) >= 3 else 0.0
     for s, e in bars:
         t = base - h[s:e + 1] + 1
         tm = _medfilt(t.astype(float), 7)
@@ -484,6 +560,8 @@ def _find_bars(ink, dark, rgb, ax: Axis):
         walls_at = {s + g_[len(g_) // 2] for g_ in _group(np.where(inner)[0].tolist())       # 높이가 같은 빈 막대 사이의 벽
                     if len(g_) <= 3 * lw + 2 and g_[0] > min_w and g_[-1] < e - s - min_w
                     and max(full[g_[0] - 3], full[g_[-1] + 3]) < 0.6}
+        if e - s + 1 <= 1.3 * usual:                       # 다른 막대와 폭이 같으면 안쪽 세로줄은 벽이 아니라 무늬
+            walls_at = set()
         cuts = sorted(set(cuts) | walls_at)
         cuts.append(e + 1)
         segs = [[a_, b_ - 1, float(np.median(base - h[a_:b_] + 1))] for a_, b_ in zip(cuts[:-1], cuts[1:])]
@@ -903,6 +981,10 @@ def analyze(data: bytes, manual_range: tuple | None = None) -> Result:
             msgs.append("수동 축 보정 실패: 눈금 또는 지정 좌표·값을 확인하세요.")
     else:
         labels = _ocr_labels(im, ax, msgs)
+        if labels or not any("지수 표기" in m for m in msgs):
+            own = _tick_labels(gray, ax)
+            ax.own = [c["y"] for c in own]
+            labels = own + [c for c in labels if all(abs(c["y"] - o["y"]) > 0.5 * o["h"] for o in own)]
         ok = calibrate(ax, labels, msgs) if len(labels) >= 2 else False
         if not ok and len(labels) < 2:
             msgs.append("y축 눈금 숫자를 2개 이상 읽지 못했습니다. 가장 아래·위 눈금 값을 입력하세요.")
@@ -944,6 +1026,9 @@ def analyze(data: bytes, manual_range: tuple | None = None) -> Result:
             it.mean = ax.value(it.top)
             if it.err is not None:
                 it.error = abs(ax.value(it.err) - it.mean)
+    if getattr(ax, "doubt", False):
+        for it in items:
+            it.sure = False
     wid = [it.x1 - it.x0 + 1 for it in items if it.kind == "bar"]
     if wid and max(wid) > 1.5 * min(wid):
         for it in items:

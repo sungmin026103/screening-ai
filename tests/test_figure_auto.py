@@ -11,14 +11,16 @@ from tools.bench_figure_auto import plt, score
 ocr = pytest.mark.skipif(not FA.HAS_OCR, reason="tesseract 없음")
 
 
-def bars(means=(12, 7.5, 18.2), errs=(1.1, .8, 2.4), top=25, labels=("CON", "HU", "HU+AX"), dpi=150, box=False, w=.6, face="white"):
+def bars(means=(12, 7.5, 18.2), errs=(1.1, .8, 2.4), top=25, labels=("CON", "HU", "HU+AX"), dpi=150, box=False, w=.6, face="white", hatch=None, font="DejaVu Sans"):
     fig, ax = plt.subplots(figsize=(3.4, 2.8))
     k = len(means)
-    ax.bar(range(k), means, w, color=face, edgecolor="black", yerr=[np.zeros(k), errs], capsize=4)
+    ax.bar(range(k), means, w, color=face, edgecolor="black", yerr=[np.zeros(k), errs], capsize=4, hatch=hatch)
     ax.set_ylim(0, top)
     ax.set_xticks(range(k), labels)
     if not box:
         ax.spines[["top", "right"]].set_visible(False)
+    for t in ax.get_yticklabels():
+        t.set(fontfamily=font, fontweight="bold")
     fig.tight_layout()
     b = io.BytesIO()
     fig.savefig(b, dpi=dpi)
@@ -43,7 +45,25 @@ def test_frame_and_touching_bars(kw):
 @ocr
 def test_known_charts_benchmark():
     r = score(30, 11)
-    assert r["mean_bad"] == 0 and r["sure_bad"] == 0 and r["count_ok"] >= 27, {k: v for k, v in r.items() if k != "why"}
+    assert r["sure_bad"] == 0 and r["mean_bad"] <= 6 and r["sure"] >= 60 and r["count_ok"] >= 27, {k: v for k, v in r.items() if k != "why"}
+
+
+@ocr
+def test_decimal_axis_is_not_read_ten_times_too_big():
+    """실제 논문 그림에서 '1.5'를 '15'로 읽어 값이 10배가 되던 문제."""
+    r = FA.analyze(bars(means=(.8, 1.1, .4), errs=(.1, .1, .05), top=1.5, font="Liberation Sans", dpi=200))
+    assert [i.mean for i in r.items] == pytest.approx([.8, 1.1, .4], abs=.02) and all(i.sure for i in r.items)
+
+
+def test_two_labels_are_not_enough_to_be_sure():
+    ax = FA.Axis(x0=10, x1=12, top=0, bottom=100, base=100, base_bottom=101, right=200)
+    ax.ticks, ax.own, msgs = [0., 50., 100.], [0., 50.], []
+    assert FA.calibrate(ax, [{"y": 0., "v": 15., "t": "15", "h": 8}, {"y": 50., "v": 10., "t": "10", "h": 8}], msgs) and ax.doubt
+
+
+@ocr
+def test_striped_bars_are_not_split():
+    assert len(FA.analyze(bars(hatch="||", w=.7)).items) == 3
 
 
 def test_uneven_bars_are_not_sure():

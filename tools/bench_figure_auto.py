@@ -29,13 +29,14 @@ FACES = {"white": ["white"], "black": ["black"], "gray": ["#444444", "#999999", 
 
 def draw(rng) -> tuple[bytes, dict]:
     k = int(rng.integers(2, 7))
-    top = float(rng.choice([1.5, 5, 25, 80, 300, 1200]))
+    top = float(rng.choice([.01, .06, .2, .6, 1.5, 2.5, 6, 15, 25, 80, 300, 1200]))
     means = rng.uniform(0.2, 0.75, k) * top
     errs = np.maximum(rng.uniform(0.03, 0.18, k) * means, 0.006 * top)
     look = str(rng.choice(list(FACES)))
     spec = {"look": look, "both": bool(rng.random() < .35), "hatch": bool(rng.random() < .15), "stars": bool(rng.random() < .4),
             "dots": bool(rng.random() < .2), "bracket": bool(rng.random() < .25), "box": bool(rng.random() < .25), "touch": bool(rng.random() < .25),
-            "grid": bool(rng.random() < .1), "dpi": int(rng.choice([110, 150, 220, 300])), "jpg": bool(rng.random() < .35),
+            "grid": bool(rng.random() < .1), "dpi": int(rng.choice([75, 110, 150, 220, 300])),
+            "font": str(rng.choice(["DejaVu Sans", "Liberation Sans", "Liberation Serif"])), "bold": bool(rng.random() < .5), "jpg": bool(rng.random() < .35),
             "lw": float(rng.choice([0.8, 1.2, 1.8])), "cap": float(rng.choice([2.5, 4, 6]))}
     fig, ax = plt.subplots(figsize=(rng.uniform(2.6, 4.2), rng.uniform(2.4, 3.2)))
     w = 1.0 if spec["touch"] else rng.uniform(.45, .8)
@@ -66,6 +67,8 @@ def draw(rng) -> tuple[bytes, dict]:
         ax.set_axisbelow(True)
     if not spec["box"]:
         ax.spines[["top", "right"]].set_visible(False)
+    for t in ax.get_yticklabels():
+        t.set(fontfamily=spec["font"], fontweight="bold" if spec["bold"] else "normal")
     fig.tight_layout()
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=spec["dpi"])
@@ -80,7 +83,7 @@ def draw(rng) -> tuple[bytes, dict]:
 
 def score(n: int, seed: int, keep: Path | None = None) -> dict:
     rng = np.random.default_rng(seed)
-    r = dict(figs=0, count_ok=0, no_axis=0, bars=0, mean_bad=0, err_none=0, err_bad=0, sure=0, sure_bad=0, rel=[])
+    r = dict(figs=0, count_ok=0, no_axis=0, bars=0, mean_bad=0, mean_bad_sure=0, err_none=0, err_bad=0, sure=0, sure_bad=0, rel=[])
     why: dict = {}
     for i in range(n):
         data, s = draw(rng)
@@ -98,6 +101,7 @@ def score(n: int, seed: int, keep: Path | None = None) -> dict:
                 r["bars"] += 1
                 bad = abs(it.mean - m) > .01 * s["top"]
                 r["mean_bad"] += bad
+                r["mean_bad_sure"] += bad and it.sure
                 if bad:
                     fail.append("mean")
                 if it.error is None:
