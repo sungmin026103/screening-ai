@@ -87,8 +87,13 @@ DEADLINE = time.time() + 600
 
 
 def _fetch(pmc):
+    s3 = None
     try:
-        for i in range(2):
+        s3 = xml = get(f"https://pmc-oa-opendata.s3.amazonaws.com/{pmc}.1/{pmc}.1.xml", 25)
+    except Exception:
+        pass
+    try:
+        for i in range(0 if s3 else 2):
             try:
                 xml = get(f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmc}/fullTextXML", 25)
                 break
@@ -134,7 +139,7 @@ def text(e):
 def truth(xml):
     """[(행 이름, 열 이름, 평균, 오차)]"""
     out = []
-    for tab in ET.fromstring(xml).iter("table"):
+    for ti, tab in enumerate(ET.fromstring(xml).iter("table")):
         grid, heads = [], 0
         for part in ("thead", "tbody"):
             for sec in tab.iter(part):
@@ -164,7 +169,7 @@ def truth(xml):
                 for m in T.VALUE.finditer(v):
                     head = " ".join(dict.fromkeys(grid[h].get(c, "") for h in range(heads)))
                     head = re.sub(r"\(?(mean|±|S\.?E\.?M?|S\.?D)\)?\.?", " ", head)
-                    out.append((r.get(0, ""), head, *(norm(m.group(i)) for i in (1, 2))))
+                    out.append((r.get(0, ""), head, *(norm(m.group(i)) for i in (1, 2)), ti))
     return out
 
 
@@ -176,12 +181,35 @@ def toks(s):
     return set(re.findall(r"[a-z0-9]+", s.lower()))
 
 
-def like(a, b):
-    """b(정답)의 단어가 a에 60% 이상. 띄어쓰기·줄바꿈 하이픈 차이는 봐준다."""
-    flat = re.sub(r"[^a-z0-9]", "", a.lower())
+def sim(a, b):
+    """두 이름의 비슷한 정도(0–1). 붙어 버린 단어는 봐준다."""
     b = re.sub(r"\\documentclass.*?\\end\{document\}", " ", b)
-    want = toks(b)
-    return not want or sum(t in toks(a) or len(t) > 3 and t in flat for t in want) / len(want) >= 0.6
+    x, y, fx, fy = toks(a), toks(b), re.sub(r"[^a-z0-9]", "", a.lower()), re.sub(r"[^a-z0-9]", "", b.lower())
+    if not x or not y:
+        return float(fx == fy)
+    hit = sum(t in y or len(t) > 3 and t in fy for t in x) + sum(t in x or len(t) > 3 and t in fx for t in y)
+    return hit / (len(x) + len(y))
+
+
+def linked(name, right, others):
+    """'맞음' | '모름'(이름이 비거나 두 이름을 가리지 못함) | '틀림'(정답이 아닌 줄/열과 더 비슷함)."""
+    s = sim(name, right)
+    best = max((sim(name, o) for o in others if o != right), default=0)
+    return "틀림" if best > s + 0.05 else "맞음" if s > 0 and s >= best and (s > best or right == "") else "모름" if s == best or s == 0 else "맞음"
+
+
+def dump(data, t):
+    """머리글 부근 줄의 칸 좌표(원인 찾기용)."""
+    import pdfplumber
+    if t.rotate:
+        return
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        k = 0
+        for ln in T._lines(pdf.pages[t.page - 1]):
+            ln = [w for w in ln if t.bbox[0] - 2 <= w["x0"] <= t.bbox[2] + 2 and t.bbox[1] - 1 <= w["top"] <= t.bbox[3]]
+            if ln and k < 9:
+                k += 1
+                print("        ", " | ".join(f"{s.text[:34]}@{s.x0:.0f}-{s.x1:.0f}" for s in T._segments(ln, T.VALUE)))
 
 
 def main(which, n):
@@ -193,7 +221,7 @@ def main(which, n):
         CACHE.mkdir(exist_ok=True)
         listing.write_text(json.dumps(pool))
     print("후보", len(pool), flush=True)
-    tot = dict(논문=0, 정답칸=0, 읽은칸=0, 숫자맞음=0, 행열까지맞음=0, 놓침=0)
+    tot = dict(논문=0, 정답칸=0, 읽은칸=0, 숫자맞음=0, 행열까지맞음=0, 틀린연결=0, 표시없이틀림=0, 놓침=0)
     skipped, clean = {}, 0
     with ThreadPoolExecutor(5) as ex:
         fetched = list(ex.map(paper, pool))                      # 순서를 지켜 같은 논문이 뽑히게
@@ -213,9 +241,12 @@ def main(which, n):
             tabs, warns = [], ["오류"]
         got = [(t, r, i, c) for t in tabs for r in t.rows for i, c in r.cells.items()]
         nums = {}
-        for lab, head, m, d in want:
-            nums.setdefault((m, d), []).append((lab, head))
-        good = full = 0
+        labs, heads_ = {}, {}
+        for lab, head, m, d, ti in want:
+            nums.setdefault((m, d), []).append((lab, head, ti))
+            labs.setdefault(ti, set()).add(lab)
+            heads_.setdefault(ti, set()).add(head)
+        good = full = wrong = 0
         bad = []
         for t, r, i, c in got:
             k = (norm(c.mean_text), norm(c.disp_text))
@@ -224,25 +255,42 @@ def main(which, n):
                 bad.append(("숫자", c.raw, r.label, hs[i]))
                 continue
             good += 1
-            if any(like(f"{r.section} {r.label} {' '.join(r.texts.values())}", lab) and like(hs[i], head) for lab, head in nums[k]):
-                full += 1
-            else:
-                bad.append(("행/열", c.raw, f"{r.section} › {r.label}", hs[i], "정답", nums[k][0]))
+            rank = {"맞음": 0, "모름": 1, "틀림": 2}
+            row, col, lab, head = min(((linked(f"{r.section} {r.label} {' '.join(r.texts.values())}", lab, labs[ti]),
+                                        linked(hs[i], head, heads_[ti]), lab, head) for lab, head, ti in nums[k]),
+                                      key=lambda x: rank[x[0]] + rank[x[1]])
+            full += row == col == "맞음"
+            wrong += "틀림" in (row, col)
+            if (row, col) != ("맞음", "맞음"):
+                bad.append((f"행{row} 열{col}", c.raw, f"{r.section} › {r.label}", hs[i], "정답", lab, head, t))
         seen = {(norm(c.mean_text), norm(c.disp_text)) for *_, c in got}
         miss = sum(len(v) for k, v in nums.items() if k not in seen)
         tot["논문"] += 1
         clean += not bad
-        for k, v in zip(("정답칸", "읽은칸", "숫자맞음", "행열까지맞음", "놓침"), (len(want), len(got), good, full, miss)):
+        for k, v in zip(("정답칸", "읽은칸", "숫자맞음", "행열까지맞음", "틀린연결", "표시없이틀림", "놓침"),
+                        (len(want), len(got), good, full, wrong, sum("틀림" in b[0] and not b[-1].flags for b in bad if len(b) > 5), miss)):
             tot[k] += v
         flags = sum(bool(t.flags) for t in tabs)
-        print(f"{pmc} 정답 {len(want)} 읽음 {len(got)} 숫자 {good} 행열 {full} 놓침 {miss} 표시된표 {flags}/{len(tabs)} {time.time() - t0:.0f}s {warns[:1]}")
-        for b in bad[:4]:
-            print("     ", b)
-        if not got:
-            print("      표 없음:", [(t.page, t.name, t.flags) for t in tabs][:4])
+        print(f"{pmc} 정답 {len(want)} 읽음 {len(got)} 숫자 {good} 행열 {full} 틀린연결 {wrong} 놓침 {miss} 표시된표 {flags}/{len(tabs)} {time.time() - t0:.0f}s {warns[:1]}")
+        shown = set()
+        for b in sorted(bad, key=lambda b: "틀림" not in b[0]):
+            t = b[-1] if len(b) > 5 else None
+            if id(t) in shown or len(shown) >= 2:
+                continue
+            shown.add(id(t))
+            print("     ", b[:7])
+            if t is not None:
+                print("       머리글", t.headers, "|", t.caption[-80:], t.flags)
+                dump(p[1], t)
+        if miss > 0.3 * len(want):
+            import pdfplumber
+            with pdfplumber.open(io.BytesIO(p[1])) as pdf:
+                tx = [(i + 1, (g.extract_text() or "").count("±"), len(g.images), re.findall(r"^.{0,3}T(?:able|ABLE).{0,40}", g.extract_text() or "", re.M)[:3])
+                      for i, g in enumerate(pdf.pages)]
+            print("      많이 놓침:", [(t.page, t.name, len(t.rows), t.flags) for t in tabs][:6], [x for x in tx if x[1] > 3 or x[3]][:8])
     print("건너뜀", skipped)
     g = max(tot["읽은칸"], 1)
-    print(f"::notice::{which}: {tot} | 숫자 정확도 {tot['숫자맞음'] / g:.2%} · 행/열까지 {tot['행열까지맞음'] / g:.2%} · "
+    print(f"::notice::{which}: {tot} | 숫자 정확도 {tot['숫자맞음'] / g:.2%} · 행/열까지 {tot['행열까지맞음'] / g:.2%} · 틀린 연결 {tot['틀린연결'] / g:.2%}(표시 없이 {tot['표시없이틀림']}) · "
           f"찾은 비율 {1 - tot['놓침'] / max(tot['정답칸'], 1):.1%} · 틀린 칸 없는 논문 {clean}/{tot['논문']}")
 
 

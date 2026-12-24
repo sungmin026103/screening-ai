@@ -146,6 +146,7 @@
 | 기능 | 파일 | 주요 함수 | 테스트 |
 |---|---|---|---|
 | 표에서 '평균 ± 오차' 칸 읽기(AI 없음), 원본 그림 대조(OCR) | pdf_tables.py | `find_tables`, `ocr_check`, `render` | tests/test_pdf_tables.py; 실제 논문 정확도 `tools/bench_pdf_tables.py` (GitHub Actions `pdf-bench`) |
+| 표 → 메타분석 행: n·SD/SEM 판정, 군 짝짓기, 이상값 검사, 확인한 행만 엑셀 | data_extraction.py | `build`, `pick_n`, `dispersion`, `suggest_pairs`, `sanity`, `ready`, `workbook` | tests/test_data_extraction.py |
 
 ## Windows 설치판
 
