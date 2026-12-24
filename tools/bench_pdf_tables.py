@@ -166,7 +166,9 @@ def truth(xml):
                 and len(set(grid[heads].values())) > 2 and not any(re.fullmatch(r"[<\d.\s–-]+", v or "x") for v in grid[heads].values()):
             heads += 1
         for r in grid[heads:]:
-            lab = " ".join(dict.fromkeys(v for c, v in sorted(r.items()) if v and not re.search(r"\d", v) or c == 0)).strip()
+            vc = [c for c, v in r.items() if T.VALUE.search(v)]
+            names = lambda cs: " ".join(dict.fromkeys(r[c] for c in cs if r[c])).strip()  # noqa: E731
+            lab = names([c for c in sorted(r) if vc and c < min(vc)]) or names([c for c in sorted(r) if vc and c > max(vc)])
             for c, v in r.items():
                 for m in T.VALUE.finditer(v):
                     head = " ".join(dict.fromkeys(grid[h].get(c, "") for h in range(heads)))

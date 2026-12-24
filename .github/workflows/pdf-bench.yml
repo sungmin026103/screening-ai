@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
-      matrix: {set: [dev]}
+      matrix: {set: [dev, test]}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
