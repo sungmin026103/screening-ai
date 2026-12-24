@@ -10,6 +10,8 @@ import pandas as pd
 import streamlit as st
 
 import data_extraction as D
+import figure_auto as FA
+import figure_pdf as FP
 import jobs
 import keepalive
 import pdf_analyzer as PA
@@ -37,13 +39,12 @@ def read_paper(data: bytes, name: str) -> dict:
     text, _ = PA.extract_pdf_text(data)
     body = PA._truncate_before_references(text)
     methods = PA._methods_section(body) or ""
-    figs = [m.group(0)[:300] for m in __import__("re").finditer(r"(?mi)^(?:Fig(?:ure)?\.?\s*\d+)[^\n]*(?:\n[^\n]+){0,3}", body)]
     study = {"study": f.get("study", ""), "species": f.get("species", ""), "sex": f.get("sex", ""), "age_wk": D.age_weeks(f.get("age", "")),
              "intervention": f.get("intervention", ""), "dose": f.get("dose", ""), "days": D.days(f.get("duration", "")),
              "route": f.get("route", "")}
     return {"name": name, "sha": hashlib.sha256(data).hexdigest()[:20], "tables": tables, "warns": warns + ([info["warning"]] if info.get("warning") else []),
             "study": study, "evidence": {**ev, "age_wk": f"{f.get('age', '')} — {ev.get('age', '')}", "days": f"{f.get('duration', '')} — {ev.get('duration', '')}"},
-            "body_n": methods, "body_stat": D.stat_sentences(body), "figs": figs, "pairs": {}, "kinds": {}, "rows": {}}
+            "body_n": methods, "body_stat": D.stat_sentences(body), "pairs": {}, "kinds": {}, "rows": {}}
 
 
 def _save(active: str, state: dict) -> None:
@@ -51,7 +52,7 @@ def _save(active: str, state: dict) -> None:
 
 
 def render(active: str, pico: dict, log_activity) -> None:
-    hero("PDF 지표 추출", "논문 표에서 원하는 지표의 n · 평균 · SD를 원문 그대로 가져옵니다. 원본 표와 대조해 확인한 값만 메타분석에 들어갑니다.",
+    hero("PDF 지표 추출", "논문 표에서 원하는 지표의 n · 평균 · SD를 원문 그대로 가져오고, 그래프로만 보고된 값은 막대 높이를 재서 읽습니다. 원본과 대조해 확인한 값만 메타분석에 들어갑니다.",
          eyebrow="DATA EXTRACTION")
     state = st.session_state.get(STATE) or load_project_state(active, STATE) or {"papers": {}, "outcomes": ""}
     st.session_state[STATE] = state
@@ -143,11 +144,9 @@ def _paper(active, state, p, outcomes, pico) -> None:
             _table(active, state, p, i, t, outcomes, data, pico)
     missing = [n for n, terms in outcomes if not any(D.orientation(t, terms) for _, t in tabs)]
     if missing:
-        figs = {n: [f for f in p["figs"] if D.matches(f, terms)] for n, terms in outcomes if n in missing}
-        st.info("표에서 찾지 못한 지표: " + ", ".join(missing) + ". 그래프로만 보고했을 수 있습니다 → 「Figure 값 추출」에서 읽으세요.")
-        for n, fs in figs.items():
-            for f in fs[:3]:
-                st.caption(f"{n} — {f[:220]}")
+        st.info("표에서 찾지 못한 지표: " + ", ".join(missing) + ". 그래프로만 보고했을 수 있습니다. 아래 '그래프에서 읽기'를 쓰세요.")
+    if data:
+        _figures(active, state, p, outcomes, missing, data)
     if st.button("이 논문 지우기", key=f"dx_del_{sha}"):
         state["papers"].pop(sha)
         path.unlink(missing_ok=True)
@@ -242,6 +241,123 @@ def _table(active, state, p, ti, t, outcomes, data, pico) -> None:
         _row(active, state, p, ti, r, check)
 
 
+@st.cache_data(show_spinner="PDF에서 그림을 찾는 중...", max_entries=60)
+def _find_figs(sha: str, _data: bytes):
+    return FP.find_figures(_data)
+
+
+@st.cache_data(show_spinner="그래프를 자르는 중...", max_entries=60)
+def _panels(sha: str, k: int, _data: bytes, _fig):
+    png = FP.image(_data, _fig)
+    boxes = FA.find_panels(png)
+    return (FA.panels_overlay(png, boxes) if boxes else png), [FA.crop_bytes(png, b) for b in boxes]
+
+
+@st.cache_data(show_spinner="그래프를 읽는 중...", max_entries=200)
+def _read_graph(png: bytes, manual: tuple | None):
+    r = FA.analyze(png, manual)
+    return {"items": [{"label": i.label, "mean": i.mean, "error": i.error, "sure": i.sure} for i in r.items], "overlay": r.overlay,
+            "messages": r.messages, "ok": r.ok}
+
+
+def _figures(active, state, p, outcomes, missing, data) -> None:
+    """그래프에서 읽기: 지표마다 그림 → 그래프 칸 → 막대 두 개. 고른 것은 p["reads"]에 남는다."""
+    sha, figs = p["sha"], _find_figs(p["sha"], data)
+    reads = p.setdefault("reads", [])
+    with st.container(border=True):
+        st.markdown("**그래프에서 읽기** — 막대그래프의 높이와 오차 막대를 재서 근삿값을 구합니다")
+        if not figs:
+            st.caption("이 PDF에서 그림을 찾지 못했습니다. 캡처해서 「Figure 값 추출」에 올리세요.")
+            return
+        names = [n for n, _ in outcomes]
+        c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
+        name = c1.selectbox("지표", names, names.index(missing[0]) if missing else 0, key=f"dx_gn_{sha}")
+        if c2.button("그래프 추가", key=f"dx_ga_{sha}", width="stretch"):
+            terms = dict(outcomes)[name]
+            hit = [i for i, f in enumerate(figs) if D.matches(f.caption, terms)]
+            reads.append({"id": hashlib.sha1(f"{name}{len(reads)}{pd.Timestamp.now().value}".encode()).hexdigest()[:10], "outcome": name,
+                          "fig": hit[0] if hit else 0, "hit": bool(hit)})
+            _save(active, state)
+            st.rerun()
+    live = set()
+    for rd in list(reads):
+        if rd["outcome"] in names:
+            with st.container(border=True):
+                live |= _graph(active, state, p, rd, figs, data)
+    for old in [k for k, v in p["rows"].items() if str(v.get("table")).startswith("fig") and k not in live]:
+        p["rows"].pop(old)                                       # 지표·막대를 바꾸면 예전 '확인'은 버린다
+        _save(active, state)
+
+
+def _graph(active, state, p, rd, figs, data) -> set:
+    """그래프 하나. 돌려주는 것: 지금 화면에 있는 행 번호."""
+    sha, key, was = p["sha"], rd["id"], dict(rd)
+    h1, h2 = st.columns([4, 1], vertical_alignment="center")
+    h1.markdown(f"**{rd['outcome']}** — 그래프에서 읽기")
+    if h2.button("빼기", key=f"dx_gx_{key}", width="stretch"):
+        p["reads"].remove(rd)
+        _save(active, state)
+        st.rerun()
+    if not rd["hit"]:
+        st.caption("그림 제목에서 이 지표를 찾지 못해 첫 그림을 열었습니다. 맞는 그림을 고르세요.")
+    k = st.selectbox("그림", range(len(figs)), min(rd["fig"], len(figs) - 1), key=f"dx_gf_{key}",
+                     format_func=lambda i: f"Fig. {figs[i].name} (p.{figs[i].page}) {figs[i].caption[:90]}")
+    fig = figs[k]
+    whole, parts = _panels(sha, k, data, fig)
+    st.image(whole)
+    st.caption(fig.caption[:900])
+    if not parts:
+        st.warning("이 그림에서 축이 있는 그래프를 찾지 못했습니다. 캡처해서 「Figure 값 추출」에 올리세요.")
+        return set()
+    old = rd.get("panel", 0) if k == rd["fig"] else 0
+    pi = st.selectbox("그래프 번호 (위 그림의 파란 네모)", range(len(parts)), min(old, len(parts) - 1), key=f"dx_gp_{key}_{k}",
+                      format_func=lambda i: str(i + 1))
+    spot = f"{key}_{k}_{pi}"
+    manual = tuple(rd["axis"][spot]) if spot in rd.get("axis", {}) else None
+    got = _read_graph(parts[pi], manual)
+    if got["overlay"]:
+        st.image(got["overlay"], width=620)
+        st.caption("초록 = 읽은 눈금, 파랑 = 평균, 빨강 = 오차 막대 끝. 세 가지가 모두 그림과 맞아야 합니다.")
+    for m in got["messages"]:
+        st.warning(m)
+    with st.popover("축 눈금 값 고치기"):
+        a1, a2 = st.columns(2)
+        lo = a1.text_input("가장 아래 눈금", key=f"dx_lo_{spot}")
+        hi = a2.text_input("가장 위 눈금", key=f"dx_hi_{spot}")
+        if st.button("이 값으로 다시 계산", key=f"dx_ax_{spot}"):
+            v = pd.to_numeric(pd.Series([lo, hi]), errors="coerce")
+            if v.isna().any() or v[0] >= v[1]:
+                st.error("숫자 두 개를 넣으세요. 위 눈금이 더 커야 합니다.")
+            else:
+                rd.setdefault("axis", {})[spot] = [float(v[0]), float(v[1]), False]
+                _save(active, state)
+                st.rerun()
+    items, rows = got["items"], set()
+    if got["ok"] and len(items) >= 2:
+        opts = [None, *range(len(items))]
+        lab = lambda i: "고르세요" if i is None else f"{i + 1}번 {items[i]['label']}".strip()  # noqa: E731
+        same = rd.get("spot") == spot
+        c = st.columns([2, 2, 1])
+        a = c[0].selectbox("중재군 막대", opts, opts.index(rd.get("a")) if same and rd.get("a") in opts else 0, key=f"dx_g1_{spot}", format_func=lab)
+        b = c[1].selectbox("대조군 막대", opts, opts.index(rd.get("b")) if same and rd.get("b") in opts else 0, key=f"dx_g2_{spot}", format_func=lab)
+        kinds = ["자동", "SD", "SEM"]
+        kind = c[2].selectbox("오차 막대", kinds, kinds.index(rd.get("kind") or "자동"), key=f"dx_gk_{key}")
+        rd.update(spot=spot, a=a, b=b, kind="" if kind == "자동" else kind)
+        if a is not None and a == b:
+            st.error("중재군과 대조군이 같은 막대입니다.")
+        elif a is not None and b is not None:
+            n1 = c[0].text_input("중재군 이름", items[a]["label"], key=f"dx_n1_{spot}_{a}")
+            n2 = c[1].text_input("대조군 이름", items[b]["label"], key=f"dx_n2_{spot}_{b}")
+            r = D.from_figure(rd["outcome"], fig, pi, items, (a, b), (n1, n2), p["body_n"], p["body_stat"], rd["kind"])
+            ti = f"fig{spot}{'m' if manual else ''}"
+            _row(active, state, p, ti, r, {})
+            rows.add(_rid(p, ti, r))
+    rd.update(fig=k, panel=pi)
+    if rd != was:
+        _save(active, state)
+    return rows
+
+
 def _rid(p, ti, r) -> str:
     return hashlib.sha1(repr((p["sha"], ti, r["outcome"], r["label"], r["treat"], r["control"], r["kind"])).encode()).hexdigest()[:14]
 
@@ -278,7 +394,7 @@ def _row(active, state, p, ti, r, check) -> None:
         gaps = [g for g in D.ready(rec) if not g.startswith("Study")]             # 연구 이름은 위 "연구 정보"에서 확인한다
         if gaps:
             st.markdown(":red[채워야 확인할 수 있습니다: " + ", ".join(gaps) + "]")
-        ok = st.checkbox("원본 표와 같습니다 (확인)", bool(cur["ok"]) and not gaps, disabled=bool(gaps), key=f"dx_ok_{rid}_{bool(gaps)}")
+        ok = st.checkbox("원본 그래프와 맞습니다 (확인)" if r.get("where") else "원본 표와 같습니다 (확인)", bool(cur["ok"]) and not gaps, disabled=bool(gaps), key=f"dx_ok_{rid}_{bool(gaps)}")
     new = {"ok": ok and not gaps, "edit": edit, "table": ti, "rec": {**rec, "Note_source": auto["Note_source"] + (
         " · 직접 고침: " + ", ".join(sorted(edit)) if edit else "")}}
     if new != cur:

@@ -370,7 +370,7 @@ def calibrate(ax: Axis, labels: list, msgs: list) -> bool:
     ax.a, ax.b, ax.log, ax.ocr_ok = a, b, log, True
     ax.labels = [p for p, k in zip(used, inl) if k] if len(inl) == len(used) else used
     if n < len(pts):
-        msgs.append(f"눈금 숫자 {len(pts)}개 중 {n}개로 축을 맞췄습니다(나머지는 OCR 오독으로 제외).")
+        msgs.append(f"눈금 숫자 {len(pts)}개 중 {n}개로 축을 맞췄습니다(나머지는 잘못 읽었거나, 중간이 끊긴 축일 수 있음).")
     return True
 
 
@@ -445,51 +445,31 @@ def _find_bars(ink, dark, rgb, ax: Axis):
         n, s_, e_ = _longest_run(region[y])
         if n >= 0.5 * pw and not region[max(0, y - 3), s_:e_ + 1].mean() > 0.5 and not region[min(region.shape[0] - 1, y + 3), s_:e_ + 1].mean() > 0.5:
             region[y, s_:e_ + 1] = False
-    lab, _n = ndimage.label(region, structure=np.ones((3, 3), bool))
-    touching = np.unique(lab[max(0, base - 2):base + 1, :])
-    touching = touching[touching > 0]
-    conn = np.isin(lab, touching)
+    # 그래프 테두리(윗선·오른쪽 선)는 막대가 아니다
+    lw = max(2, ax.x1 - ax.x0 + 1)
+    for y in range(min(region.shape[0], ax.top + 3 * lw)):
+        if region[y].mean() > 0.85:
+            region[y] = False
+    for x in range(max(0, pw - 4 * lw), pw):
+        if region[ax.top + 3 * lw:, x].mean() > 0.95:
+            region[:, x] = False
+    # 속이 빈 막대는 채우고, 오차선처럼 가는 세로선은 지운다(가로 열기). 끊긴 cap은 기준선과 이어지지 않아 빠진다.
+    walls = region.copy()
+    clean = ink.copy()                                     # 격자선·테두리를 지운 그림(오차선 찾기용)
+    clean[:base + 1, x_from:x_to + 1] = region
+    solid = region.copy()
+    solid[-1, :] = True                                    # 기준선
+    solid = ndimage.binary_fill_holes(solid)
+    solid[-1, :] = region[-1, :] | solid[max(0, base - 2), :]
+    solid = ndimage.binary_opening(solid, structure=np.ones((1, 3 * lw + 2), bool))
+    lab, _n = ndimage.label(solid, structure=np.ones((3, 3), bool))
+    touching = np.unique(lab[max(0, base - 3):base + 1, :])
+    conn = np.isin(lab, touching[touching > 0])
     h = np.zeros(W, int)
-    has = conn.any(0)
-    topmost = np.argmax(conn, axis=0)
-    h[x_from:x_to + 1] = np.where(has, base - topmost + 1, 0)
+    h[x_from:x_to + 1] = np.where(conn.any(0), base - np.argmax(conn, axis=0) + 1, 0)
     min_h = max(3, int(0.015 * plot_h))
-    tall = h >= min_h
-    raw = [(s, e) for s, e in _runs(tall[x_from:x_to + 1])]
-    raw = [(s + x_from, e + x_from) for s, e in raw]
     min_w = max(5, int(0.012 * (x_to - x_from)))
-    bars = [(s, e) for s, e in raw if e - s + 1 >= min_w]
-    # 열별 '막대 몸통 윗변' 높이: 기준선에서 위로 첫 잉크 덩어리(채운 막대) 또는
-    # 얇은 아랫변 위의 두 번째 덩어리(빈 막대 윗변). cap은 몸통과 떨어져 있어 제외된다.
-    def runs_up(x):
-        col = conn[:, x - x_from][::-1]           # 아래(기준선) → 위
-        return _runs(col)
-    prof = np.zeros(W, int)
-    for s, e in bars:
-        r1 = []
-        for x in range(s, e + 1):
-            rr = runs_up(x)
-            r1.append(rr[0][1] + 1 if rr and rr[0][0] <= 1 else 0)
-        r1 = np.array(r1)
-        hollow = np.median(r1[len(r1) // 5: len(r1) - len(r1) // 5 or None]) < 0.5 * np.median(h[s:e + 1])
-        if not hollow:
-            prof[s:e + 1] = r1
-        else:
-            # 빈 막대: 윗변은 막대 전체 폭에 걸친 가로선 → 열마다 덩어리 윗끝을 모아 가장 흔한 행
-            tops_all = []
-            for x in range(s, e + 1):
-                col = conn[:, x - x_from]
-                for a2, b2 in _runs(col):
-                    if b2 < base - 2:
-                        tops_all.append(a2)
-            if tops_all:
-                vals, cnt = np.unique(np.array(tops_all), return_counts=True)
-                good = vals[cnt >= 0.6 * (e - s + 1)]
-                t_e = int(good.min()) if len(good) else int(vals[np.argmax(cnt)])
-                prof[s:e + 1] = base - t_e + 1
-            else:
-                prof[s:e + 1] = h[s:e + 1]
-    h = prof
+    bars = [(s + x_from, e + x_from) for s, e in _runs(h[x_from:x_to + 1] >= min_h) if e - s + 1 >= min_w]
     # 붙어 있는 막대 나누기: 윗변 높이 변화 또는 색 변화
     out = []
     for s, e in bars:
@@ -499,10 +479,37 @@ def _find_bars(ink, dark, rgb, ax: Axis):
         for k in range(1, len(tm)):
             if abs(tm[k] - tm[k - 1]) > 2:
                 cuts.append(s + k)
+        full = np.array([walls[int(tm[x - s]) + 1:base - 1, x - x_from].mean() if base - 2 > tm[x - s] else 0 for x in range(s, e + 1)])
+        inner = full > 0.97
+        walls_at = {s + g_[len(g_) // 2] for g_ in _group(np.where(inner)[0].tolist())       # 높이가 같은 빈 막대 사이의 벽
+                    if len(g_) <= 3 * lw + 2 and g_[0] > min_w and g_[-1] < e - s - min_w
+                    and max(full[g_[0] - 3], full[g_[-1] + 3]) < 0.6}
+        cuts = sorted(set(cuts) | walls_at)
         cuts.append(e + 1)
-        min_seg = max(min_w, int(0.3 * (e - s + 1)))
         segs = [[a_, b_ - 1, float(np.median(base - h[a_:b_] + 1))] for a_, b_ in zip(cuts[:-1], cuts[1:])]
-        # 좁은 조각(오차선·cap·점)은 높이가 가장 가까운 이웃에 합친다
+        # 막대 위에 붙은 오차선·cap·점은 가운데만 솟는다: 양옆 높이가 같고 벽이 없으면 한 막대
+        # (솟은 부분의 양 끝이 위아래로 채워져 있으면 옆 막대보다 높은 진짜 막대다)
+        def is_bar(a_, b_, t_, low):
+            rows_ = walls[int(t_):int(low)]
+            k_ = 2 * lw
+            ends = [rows_[:, max(0, c - x_from - k_):c - x_from + k_ + 1].any(1).mean() for c in (a_, b_)]
+            return min(ends) > 0.8
+
+        i_ = 0
+        while i_ < len(segs) - 2:
+            for j in range(i_ + 2, len(segs)):
+                l_, r_, mid = segs[i_], segs[j], segs[i_ + 1:j]
+                if any(m_[2] >= min(l_[2], r_[2]) for m_ in mid) or any(m_[0] in walls_at for m_ in mid + [r_]):
+                    continue
+                low, peak = min(l_[2], r_[2]), min(m_[2] for m_ in mid)
+                bump = low - peak <= 4 * lw or not is_bar(mid[0][0], mid[-1][1], peak, low)      # 앞쪽: 윗변에 걸친 cap
+                if abs(l_[2] - r_[2]) <= 2 and bump:
+                    segs[i_:j + 1] = [[l_[0], r_[1], max(l_[2], r_[2])]]
+                    i_ = -1
+                    break
+            i_ += 1
+        # 좁은 조각(점·글자)은 높이가 가장 가까운 이웃에 합친다. 붙은 막대끼리는 폭이 비슷하다.
+        min_seg = max(min_w, int(0.35 * max(g_[1] - g_[0] + 1 for g_ in segs)))
         while len(segs) > 1:
             widths = [g_[1] - g_[0] + 1 for g_ in segs]
             i_ = int(np.argmin(widths))
@@ -516,7 +523,7 @@ def _find_bars(ink, dark, rgb, ax: Axis):
         # 같은 높이로 이어지는 조각은 한 막대
         merged = []
         for a_, b_, tt_ in segs:
-            if merged and abs(merged[-1][2] - tt_) <= 2:
+            if merged and abs(merged[-1][2] - tt_) <= 2 and a_ not in walls_at:
                 merged[-1][1] = b_
                 merged[-1][2] = float(np.median(base - h[merged[-1][0]:b_ + 1] + 1))
             else:
@@ -554,8 +561,13 @@ def _find_bars(ink, dark, rgb, ax: Axis):
                         final += [(x_, y_ - 1) for x_, y_ in zip(bounds[:-1], bounds[1:])]
                         continue
             final.append((a_, b_))
+        for a_, b_ in final:                               # 윗변 = 막대 폭 대부분이 채워지는 첫 행(붙은 점·cap은 폭이 모자란다)
+            cover = conn[:, a_ - x_from:b_ - x_from + 1].mean(1)
+            full = np.where(cover >= 0.85)[0]
+            if len(full):
+                h[a_:b_ + 1] = base - int(full[0]) + 1
         out += final
-    return out, h
+    return out, h, clean
 
 
 def _floating_base(ink, ax: Axis):
@@ -635,19 +647,25 @@ def _top_of_bar(s, e, h, gray, base, axis_lw=2.0):
     return float(np.median(est)), t
 
 
-def _upper_error(xc_lo, xc_hi, t_top, ink, dark, bar_w):
+def _upper_error(xc_lo, xc_hi, t_top, ink, bar_w):
     """막대 윗변(t_top) 위로 이어지는 가는 세로선을 따라가 cap(가로 짧은 선)의 중심 행을 찾는다.
-    세로선 열 = 윗변 바로 위 몇 줄에 잉크가 가장 꾸준한 열(위에 겹친 점에 끌려가지 않도록).
-    cap = 선 좌우로 대칭인 얇은 가로 줄 묶음 중 가장 위. 없으면 가는 선의 끝."""
+    cap 후보 = 선 좌우의 얇은 가로 줄 묶음(고르기는 _pick_cap)."""
     H, W = ink.shape
     if t_top < 4:
         return None
-    seg = ink[max(0, t_top - 6):t_top, xc_lo:xc_hi + 1]
-    score = seg.sum(0)
-    if score.max() < 3:
+    # 오차선은 막대 한가운데에 있다: 가운데 근처에서 위로 가장 길게 이어진 열(옆에 겹친 점에 끌려가지 않게)
+    mid = (xc_lo + xc_hi) / 2.0
+    near = [c for c in range(xc_lo, xc_hi + 1) if abs(c - mid) <= max(2.0, 0.08 * bar_w)]
+    up = []
+    for c in near:
+        y = t_top - 1
+        while y >= 1 and (ink[y, c] or ink[y - 1, c]):
+            y -= 1
+        up.append(t_top - 1 - y)
+    if max(up) < 3:
         return None
-    cols = np.where(score == score.max())[0]
-    x = xc_lo + int(cols[len(cols) // 2])
+    cols = [c for c, u in zip(near, up) if u >= max(up) - 1]
+    x = min(cols, key=lambda c: abs(c - np.mean(cols)))
     y = t_top - 1
     gap = 0
     top = None
@@ -663,13 +681,15 @@ def _upper_error(xc_lo, xc_hi, t_top, ink, dark, bar_w):
     if top is None or t_top - top < 3:
         return None
     rows = []
-    for y in range(top, t_top):
+    for y in range(top, t_top - 2):                       # 윗변 바로 위 2줄은 윗변의 번짐일 수 있다
         l_ = r_ = x
         while l_ - 1 >= 0 and ink[y, l_ - 1]:
             l_ -= 1
         while r_ + 1 < W and ink[y, r_ + 1]:
             r_ += 1
         rows.append((y, r_ - l_ + 1, l_, r_))
+    if not rows:
+        return None
     line_w = float(np.percentile([r[1] for r in rows], 15))      # 세로선 폭(가장 좁은 줄들)
     capish = [r for r in rows if r[1] >= max(line_w + 3, 1.8 * line_w) and r[1] <= 1.6 * bar_w
               and (x - r[2]) >= 2 and (r[3] - x) >= 2]
@@ -693,68 +713,16 @@ def _upper_error(xc_lo, xc_hi, t_top, ink, dark, bar_w):
     return {"x": x, "cands": cands, "line_end": y_end - 0.5, "top": top - 0.5}
 
 
-def _refine_short_error_cap(info, ink, top_row, bar_width):
-    """Conservative cap validation for short error bars.
-
-    A real cap must be supported on both sides of the detected stem, occupy
-    more than one column, and be connected to the stem.  No cap => no numeric
-    error estimate.  Pixel interpolation is deliberately not treated as data.
-    """
-    if info is None:
-        return None, False
-    H, W = ink.shape
-    x = int(info["x"])
-    if not (0 <= x < W):
-        return None, False
-    upper = max(0, int(top_row) - max(28, int(0.9 * bar_width)))
-    lower = min(H - 1, int(top_row) - 1)
-    if lower <= upper:
-        return None, False
-    half = max(2, min(12, int(bar_width * 0.38)))
-    candidates = []
-    for y in range(upper, lower + 1):
-        if not ink[y, x]:
-            continue
-        left = 0
-        while x-left-1 >= 0 and left < half and ink[y, x-left-1]:
-            left += 1
-        right = 0
-        while x+right+1 < W and right < half and ink[y, x+right+1]:
-            right += 1
-        width = left + right + 1
-        if left < 2 or right < 2 or width < 6:
-            continue
-        if abs(left-right) > max(2, 0.35 * max(left,right)):
-            continue
-        # Stem support immediately below cap: reject disconnected labels/stars.
-        stem_end = min(lower, y + max(2, min(6, int(top_row-y))))
-        support = sum(bool(ink[yy, x]) for yy in range(y+1, stem_end+1))
-        if support < max(1, int(0.65*(stem_end-y))):
-            continue
-        # Thin horizontal line: no broad filled block just below cap.
-        if y+2 < H:
-            nearby = sum(bool(ink[y+dy, x-half]) and bool(ink[y+dy, x+half]) for dy in (1,2))
-            if nearby == 2:
-                continue
-        candidates.append((y, width))
-    if not candidates:
-        return None, False
-    # Prefer cap nearest to the mean. Farther marks are often significance bars.
-    candidates.sort(key=lambda a: (top_row-a[0], -a[1]))
-    y = candidates[0][0]
-    if top_row-y < 2:
-        return None, False
-    return float(y), True
-
-
 def _pick_cap(info):
-    """cap 선택 → (행, 확실 여부). 얇은 가로 줄(cap) 중 가장 위를 고르고, 좌우 대칭이면 '확실'.
-    cap이 없으면 이어진 선의 맨 위(점·잡음이 겹쳤을 수 있어 '확인 필요')."""
+    """cap 선택 → (행, 확실 여부). 얇은 가로 줄 중 가장 넓은 것(위에 붙은 별표·글자는 cap보다 좁다).
+    다른 후보보다 뚜렷이 넓고 좌우 대칭이면 '확실'. cap이 없으면 이어진 선의 맨 위('확인 필요')."""
     if info is None:
         return None, False
-    thin = [c for c in info["cands"] if c["thin"]]
+    thin = sorted((c for c in info["cands"] if c["thin"]), key=lambda c: -(c["left"] + c["right"]))
     if thin:
-        return thin[0]["row"], bool(thin[0]["sym"])
+        w = [c["left"] + c["right"] for c in thin]
+        clear = len(w) == 1 or w[0] >= 1.3 * w[1]
+        return thin[0]["row"], bool(thin[0]["sym"] and clear)
     return info["top"], False
 
 
@@ -936,14 +904,14 @@ def analyze(data: bytes, manual_range: tuple | None = None) -> Result:
         ok = calibrate(ax, labels, msgs) if len(labels) >= 2 else False
         if not ok and len(labels) < 2:
             msgs.append("y축 눈금 숫자를 2개 이상 읽지 못했습니다. 가장 아래·위 눈금 값을 입력하세요.")
-    bars, h = _find_bars(ink, dark, rgb, ax)
+    bars, h, clean = _find_bars(ink, dark, rgb, ax)
     if not bars:
         fb = _floating_base(ink, ax)
         if fb is not None:
             import copy
             ax2 = copy.copy(ax)
             ax2.base = fb
-            bars, h = _find_bars(ink, dark, rgb, ax2)
+            bars, h, clean = _find_bars(ink, dark, rgb, ax2)
             if bars:
                 msgs.append("막대가 x축이 아닌 0 위치에서 시작합니다(축이 0 아래까지 그려진 그림).")
                 ax.bar_base = fb
@@ -953,20 +921,19 @@ def analyze(data: bytes, manual_range: tuple | None = None) -> Result:
         top_r, t_int = _top_of_bar(s, e, h, gray, base_row, ax.x1 - ax.x0 + 1)
         w = e - s + 1
         c_lo, c_hi = s + int(0.25 * w), e - int(0.25 * w)
-        info = _upper_error(c_lo, c_hi, t_int, ink, dark, w)
+        info = _upper_error(c_lo, c_hi, t_int, clean, w)
         items.append(Item(s, e, (s + e) / 2.0, top_r, None, "bar"))
         items[-1]._info = info
     for it in items:
         if hasattr(it, "_info"):
-            it.err, it.sure = _refine_short_error_cap(it._info, ink, int(round(it.top)), it.x1-it.x0+1)
-            if it.err is None:
-                # Avoid converting an unverified line endpoint into a precise SD.
-                it.sure = False
+            it.err, it.sure = _pick_cap(it._info)
             del it._info
     if not items:
         items = _find_points(ink, dark, ax)
         if items:
-            msgs.append("막대가 없어 점(표식) 그래프로 읽었습니다.")
+            for it in items:
+                it.sure = False                            # 상자그림·꺾은선도 여기로 온다: 표시가 평균이라는 보장이 없다
+            msgs.append("막대가 없어 점(표식) 그래프로 읽었습니다. 상자그림(중앙값)이면 쓰면 안 됩니다.")
     if not items:
         msgs.append("막대나 점을 찾지 못했습니다.")
     _x_labels(im, ax, items)
@@ -975,6 +942,11 @@ def analyze(data: bytes, manual_range: tuple | None = None) -> Result:
             it.mean = ax.value(it.top)
             if it.err is not None:
                 it.error = abs(ax.value(it.err) - it.mean)
+    wid = [it.x1 - it.x0 + 1 for it in items if it.kind == "bar"]
+    if wid and max(wid) > 1.5 * min(wid):
+        for it in items:
+            it.sure = False
+        msgs.append("막대 폭이 서로 다릅니다. 막대가 합쳐지거나 나뉘었을 수 있으니 번호를 그림과 비교하세요.")
     uncertain = [i + 1 for i, it in enumerate(items) if it.err is not None and not it.sure]
     if uncertain:
         msgs.append("오차 막대 확인 필요(자동값은 참고용): " + ", ".join(map(str, uncertain)))

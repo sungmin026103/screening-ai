@@ -1,0 +1,28 @@
+# 그래프 읽기 엔진을 바꿀 때마다 공개 논문의 막대그래프를 읽어 본다(결과 그림을 사람이 확인).
+name: figure-bench
+on:
+  push:
+    branches: [main]
+    paths: [figure_auto.py, figure_pdf.py, tools/bench_figure_pdf.py, .github/workflows/figure-bench.yml]
+  workflow_dispatch:
+concurrency:
+  group: figure-bench
+  cancel-in-progress: true
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      matrix: {set: [dev, test]}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13", cache: pip}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr
+      - run: pip install -q -r requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: ~/pmc_cache
+          key: pmc-${{ matrix.set }}-${{ github.run_id }}
+          restore-keys: pmc-${{ matrix.set }}-
+      - run: python -u tools/bench_figure_pdf.py ${{ matrix.set }} 25 out

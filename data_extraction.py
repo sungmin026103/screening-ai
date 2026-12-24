@@ -193,6 +193,37 @@ def build(t: T.Table, outcome: str, terms: list[str], pairs: list[tuple[int, int
     return out
 
 
+def from_figure(outcome: str, fig, panel: int, items: list[dict], pair: tuple[int, int], names: tuple[str, str], body_n: str,
+                body_stat: str, kind_override: str = "") -> dict:
+    """그래프에서 읽은 막대 두 개 → build()와 같은 모양의 행. items: figure_auto의 mean·error·sure."""
+    kind, kfrom, kissue = dispersion([("그림 설명", fig.caption), ("본문", body_stat)])
+    if kind_override:
+        kind, kfrom, kissue = kind_override, "직접 고름", []
+    sides = []
+    for i, name in zip(pair, names):
+        it = items[i]
+        n, src, issues = pick_n([("군 이름", name), ("그림 설명", fig.caption), ("본문", body_n)])
+        err = _r4(it["error"])
+        sd, formula = to_sd(err, kind, n) if err is not None else (None, "")
+        issues = list(issues)
+        if err is None:
+            issues.append(f"{i + 1}번 막대의 오차 막대를 찾지 못했습니다")
+        elif not it["sure"]:
+            issues.append(f"{i + 1}번 막대: 자동으로 읽은 값이 확실하지 않습니다. 파란 선(평균)과 빨간 선(오차 끝)이 맞는지 보세요")
+        sides.append({"mean": _r4(it["mean"]), "sd": sd, "n": n, "n_from": src, "raw": f"{_r4(it['mean'])} ± {err}", "formula": formula,
+                      "issues": issues})
+    row = {"outcome": outcome, "label": f"막대 {pair[0] + 1} vs {pair[1] + 1}", "unit": "", "treat": names[0], "control": names[1], "kind": kind,
+           "kind_from": kfrom, "page": fig.page, "table": "", "where": f"Fig. {fig.name} 그래프 {panel + 1}(그래프에서 읽은 근삿값)",
+           "cells": [], "a": sides[0], "b": sides[1]}
+    row["issues"] = list(dict.fromkeys(kissue + sides[0]["issues"] + sides[1]["issues"] + sanity(row)))
+    return row
+
+
+def _r4(v):
+    """그래프에서 읽은 값은 유효숫자 4자리까지만(그 아래는 그림에서 알 수 없다)."""
+    return None if v is None else float(f"{v:.4g}")
+
+
 def sanity(row: dict) -> list[str]:
     """숫자만 보고 알 수 있는 이상."""
     out = []
@@ -288,7 +319,8 @@ def _r(v):
 def source_text(row: dict) -> str:
     a, b = row["a"], row["b"]
     f = "; ".join(x for x in (a["formula"], b["formula"]) if x)
-    return (f"p.{row['page']} Table {row['table']} · {row['label']} · {row['treat']} {a['raw']} vs {row['control']} {b['raw']}"
+    where = row.get("where") or f"Table {row['table']}"
+    return (f"p.{row['page']} {where} · {row['label']} · {row['treat']} {a['raw']} vs {row['control']} {b['raw']}"
             f" · {row['kind'] or 'SD/SEM ?'}({row['kind_from'] or '-'}) · n({a['n_from'] or '-'})" + (f" · {f}" if f else ""))
 
 

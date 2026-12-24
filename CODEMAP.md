@@ -47,6 +47,8 @@
 | PDF 분석 (필드 자동 추출) | pdf_analyzer.py | `analyze_pdf_bytes`, `extract_pdf_text`, `_methods_section`, `_page_text_columns`, `extraction_to_dataframe` | tests/app/test_pdf_analyzer.py |
 | 추출 엑셀(outcome 시트) 읽기 | extraction.py | `read_extraction_workbook`, `read_outcome_sheet`, `outcome_name` | - |
 | Figure 값 추출 (막대/점 자동 디지타이징) | figure_digitizer.py (UI) → figure_auto.py (엔진) | `analyze`, `find_panels`, `calibrate`, `calibrate_manual`, `to_rows`; UI `render_figure_digitizer` | selftest_v36.py (`check_figure_auto`) |
+| 그래프 읽기 정확도 재기 | tools/bench_figure_auto.py (값을 아는 지어낸 그림), tools/bench_figure_pdf.py (실제 논문 그림을 읽어 눈으로 확인, Actions `figure-bench`) | `score`, `main` | tests/test_figure_auto.py |
+| PDF에서 그림·그래프 칸 찾기 | figure_pdf.py | `find_figures`, `image`, `panels` | tests/test_figure_auto.py |
 | Figure 오차 해석 (SE/SD/CI → SD) | figure_evidence.py | `interpret_error`, `classify_plot`, `parse_digitized_csv`, `validate_two_group` | test_figure_evidence.py |
 | 메타분석 Figure 화면 (업로드→설정→내보내기) | meta_page.py | `render`, `_load_workbook`, `_results_from_table`, `_forest_tab`, `_table_s2_tab` | selftest_v36.py (`check_meta_numbers`, `check_figures_tables`) |
 | 효과크기·풀링 결과 구성, 민감도 표 | meta_sections.py | `result_from_effects`, `result_from_r_sets`, `influence_table`, `loo_table`, `baujat_table`, `gosh_table`, `robustness_table`, `subgroup_analysis_3level`, `section_tables` | selftest_v36.py |

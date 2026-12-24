@@ -8,9 +8,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-KNOWN_BUGS = {   # 고치면 strict xfail이 실패로 바뀌므로 여기서 지운다(CLAUDE.md '알려진 문제').
-    "v36.check_figure_auto": "figure_auto: 흰 막대 + 위쪽만 SEM에서 오차를 0.19로 읽음(정답 1.1). 원본 V37부터 존재.",
-}
+KNOWN_BUGS: dict = {}   # "v36.함수": "설명" — 고치면 strict xfail이 실패로 바뀌므로 여기서 지운다(CLAUDE.md '알려진 문제').
 CHECKS = {"v30": ["main"], "v31": ["check_app_imports", "check_widget_key_collisions", "check_pipeline"],
           "v36": ["check_app_imports", "check_screening", "check_meta_numbers", "check_figures_tables",
                   "check_auto_gate", "check_table_s2", "check_figure_auto"]}

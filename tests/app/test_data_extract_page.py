@@ -79,3 +79,35 @@ def test_deselected_group_is_not_exported(app):
     _by(at, "multiselect", "dx_t_")[0].set_value([]).run()
     assert not at.exception
     assert not next(iter(projects.load_project_state(slug, P.STATE)["papers"].values()))["rows"]
+
+
+@pytest.mark.skipif(not __import__("figure_auto").HAS_OCR, reason="tesseract 없음")
+def test_graph_only_outcome(tmp_path, monkeypatch):
+    """표에 없는 지표: 그래프에서 읽고, 확인해야 나가고, 막대를 바꾸면 확인이 풀린다."""
+    from tests.test_figure_auto import bars, chart_pdf
+    monkeypatch.setattr(projects, "PROJECTS_DIR", tmp_path / "projects")
+    slug = projects.create_project("A")["slug"]
+    data = chart_pdf(bars(), "Fig. 1. Soleus weight. Values are mean ± SEM (n = 8).")
+    p = P.read_paper(data, "lee.pdf")
+    p["study"]["study"], p["study_ok"] = "Lee (2021)", True
+    f = P._pdf_file(slug, p["sha"])
+    f.parent.mkdir()
+    f.write_bytes(data)
+    projects.save_project_state(slug, P.STATE, {"papers": {p["sha"]: p}, "outcomes": "Soleus: soleus weight"})
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.query_params["p"], at.query_params["v"] = slug, "data_extract"
+    at.run()
+    _by(at, "button", "dx_ga_")[0].click().run()
+    assert not at.exception, at.exception
+    _by(at, "selectbox", "dx_g1_")[0].set_value(2).run()
+    _by(at, "selectbox", "dx_g2_")[0].set_value(1).run()
+    assert not at.exception, at.exception
+    vals = {"_".join(w.key.rsplit("_", 2)[-2:]): w.value for w in _by(at, "text_input", "dx_r_")}
+    assert float(vals["Mean_treat"]) == pytest.approx(18.2, abs=.2) and float(vals["Mean_control"]) == pytest.approx(7.5, abs=.2)
+    assert float(vals["SD_treat"]) == pytest.approx(2.4 * 8 ** .5, rel=.06) and vals["N_treat"] == "8"
+    assert not _send(at)
+    _by(at, "checkbox", "dx_ok_")[0].check().run()
+    recs, _ = P.confirmed(projects.load_project_state(slug, P.STATE))
+    assert len(recs) == 1 and "그래프에서 읽은 근삿값" in recs[0]["Note_source"] and _send(at)
+    _by(at, "selectbox", "dx_g2_")[0].set_value(0).run()
+    assert P.confirmed(projects.load_project_state(slug, P.STATE))[0] == []
