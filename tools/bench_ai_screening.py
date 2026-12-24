@@ -1,6 +1,7 @@
 """AI O/X 판정을 실제 Ollama 모델로 재 본다: python tools/bench_ai_screening.py qwen2.5:7b [다른 모델 ...]
 
-직접 지어낸 가상 초록이다. A(30편)는 프롬프트를 고칠 때 본 세트, B(20편)는 다른 주제로, 고칠 때 참고하지 않는 확인용 세트다. 모델·프롬프트를 비교하는 용도이고, 실제 문헌에서의 성능을 뜻하지 않는다.
+직접 지어낸 가상 초록이다. A(30편)·B(20편)는 프롬프트를 고칠 때 본 세트,
+C(16편)는 다른 주제의 확인용 세트다. C의 결과를 보고 프롬프트를 고쳤다면 새 확인용 세트를 만든다. 모델·프롬프트를 비교하는 용도이고, 실제 문헌에서의 성능을 뜻하지 않는다.
 """
 import sys
 import time
@@ -69,7 +70,28 @@ CASES_B = [
     ("X", "Antibiotic resistance in poultry", "Escherichia coli isolates from broiler farms were tested for resistance to twelve antibiotics."),
     ("X", "Retinal imaging with deep learning", "A deep learning system was trained to detect diabetic retinopathy in fundus photographs of patients with type 2 diabetes."),
 ]
-SETS = {"A": (PICO, CASES), "B": (PICO_B, CASES_B)}
+PICO_C = {"population": "Laboratory animals (mice, rats, rabbits, hamsters)",
+          "intervention": "Exposure to N-nitrosamines or heterocyclic amines formed in processed or cooked meat",
+          "exclusion_criteria": "Human studies\nReview articles\nStudies that only report chemical analysis of food"}
+CASES_C = [
+    ("O", "NDEA accelerates atherosclerosis in Apoe-null mice", "Apoe-deficient mice were given drinking water containing N-nitrosodiethylamine for 12 weeks. Aortic plaque area doubled relative to vehicle."),
+    ("O", "PhIP and vascular function in rats", "Rats received 2-amino-1-methyl-6-phenylimidazo[4,5-b]pyridine by gavage for four weeks. Acetylcholine-induced relaxation of aortic rings was impaired."),
+    ("O", "Cardiac effects of dimethylnitrosamine", "Male Wistar rats were injected with dimethylnitrosamine three times per week. Left ventricular fibrosis was found on histology."),
+    ("O", "MeIQx feeding and lipid peroxidation", "Hamsters were fed a diet containing MeIQx, a mutagen isolated from fried beef. Plasma malondialdehyde and heart weight were recorded."),
+    ("O", "NNK-independent endothelial injury by N-nitrosopyrrolidine", "Rabbits were exposed to N-nitrosopyrrolidine, a compound found in fried bacon, and endothelial denudation was quantified."),
+    ("O", "IQ induces cardiomyopathy", "Mice treated with 2-amino-3-methylimidazo[4,5-f]quinoline for 30 weeks developed myocardial necrosis and mitochondrial swelling."),
+    ("X", "Processed meat and heart disease in a cohort", "We followed 120,000 men and women for 12 years. Higher processed meat consumption was associated with coronary heart disease."),
+    ("X", "Occurrence of nitrosamines in sausages", "Seventy commercial sausages were analyzed by gas chromatography. N-nitrosopiperidine was detected in 40 percent of samples."),
+    ("X", "High-fat diet and atherosclerosis", "Ldlr-deficient mice were fed a Western diet for 16 weeks. Plaque burden and macrophage content were assessed."),
+    ("X", "Nitrosamines and disease: a review", "We review the chemistry, metabolism and toxicology of N-nitroso compounds and their possible contribution to chronic disease."),
+    ("X", "Cadmium and hypertension in rats", "Rats drank water containing cadmium chloride for eight weeks. Systolic pressure increased and aortic nitric oxide decreased."),
+    ("X", "PhIP-DNA adducts in human volunteers", "Healthy volunteers consumed well-done chicken and urinary PhIP metabolites were measured for 24 hours."),
+    ("X", "Marinades reduce heterocyclic amines in beef", "Beef patties were marinated with rosemary before grilling. Heterocyclic amine content was measured by liquid chromatography."),
+    ("X", "Exercise training in spontaneously hypertensive rats", "Spontaneously hypertensive rats ran on a treadmill for 10 weeks. Blood pressure declined."),
+    ("X", "Trimethylamine N-oxide promotes thrombosis in mice", "Mice were injected with trimethylamine N-oxide and time to carotid occlusion was measured."),
+    ("X", "Speech recognition in noisy rooms", "A neural network was trained to recognize speech recorded in noisy rooms."),
+]
+SETS = {"A": (PICO, CASES), "B": (PICO_B, CASES_B), "C": (PICO_C, CASES_C)}
 
 
 def bench(model: str, name: str) -> dict:

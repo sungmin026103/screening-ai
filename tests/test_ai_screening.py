@@ -12,7 +12,7 @@ SRC = "Astaxanthin in mice\nMale mice underwent hindlimb unloading and received 
 
 def ans(p="yes", i="yes", n=0, pq="hindlimb unloading", iq="received astaxanthin", eq=""):
     return {"population": {"studied": "mice", "answer": p, "quote": pq},
-            "intervention": {"studied": "astaxanthin", "answer": i, "quote": iq}, "exclusion": {"number": n, "quote": eq}}
+            "intervention": {"studied": "astaxanthin", "answer": i, "quote": iq}, "exclusions": [{"number": k, "quote": eq, "applies": "yes" if k == n else "no"} for k in (1, 2)]}
 
 
 def recs(n=25):
@@ -37,7 +37,7 @@ def fake(prompt, model, **k):
     (ans(n=2, eq=""), "O"),                                      # 근거 없는 배제기준은 무시 → 사람이 읽는다
     (ans(p="no", pq="Male mice underwent hindlimb unloadng"), "X"),  # 작은 오탈자
     (ans(n=9, eq="two weeks"), "O"),                             # 없는 번호
-    ({}, "?"), ({"population": "yes", "intervention": None, "exclusion": {"number": "x"}}, "?"),
+    ({}, "?"), ({"population": "yes", "intervention": None, "exclusions": "x"}, "?"),
 ])
 def test_decide_never_excludes_without_verbatim_quote(raw, want):
     d = A.decide(raw, SRC, EX)
@@ -53,6 +53,10 @@ def test_exclusion_needs_a_second_agreeing_answer(first, second, want):
     t, a = SRC.split("\n")
     d = A.judge(t, a, PICO, EX, "m", lambda p, *x, **k: {"answer": second} if "QUESTION:" in p else first)
     assert d["decision"] == want and "_check" not in d
+    no_quote = ans(p="no", pq="")                                # 근거가 비면 다시 물어서 원문 근거를 받아야만 제외
+    for q, w in (("two weeks", "X"), ("not in text at all", "?")):
+        assert A.judge(t, a, PICO, EX, "m", lambda p, *x, **k: {"answer": "no", "quote": q} if "QUESTION:" in p
+                       else no_quote)["decision"] == w
     assert A.judge(t, a, PICO, EX, "m", lambda p, *x, **k: None if "QUESTION:" in p else first) is None
 
 

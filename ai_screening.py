@@ -20,7 +20,7 @@ import pandas as pd
 from feasibility import llm_local as LL
 from ma_core import normalize
 
-PROMPT_VERSION = "2026-12-b"
+PROMPT_VERSION = "2026-12-c"
 STATE_KEY = "ai_screen"
 SAVE_EVERY = 10
 MAX_FAILS = 5
@@ -44,10 +44,11 @@ def _screen_schema(n_excl: int) -> dict:
     text = {"type": "string"}
     return _schema({"population": _schema({"quote": text, "studied": text, "answer": ANSWER}),
                     "intervention": _schema({"quote": text, "studied": text, "answer": ANSWER}),
-                    "exclusion": _schema({"number": {"type": "integer", "enum": list(range(n_excl + 1))}, "quote": text})})
+                    "exclusions": {"type": "array", "minItems": n_excl, "maxItems": n_excl,
+                                   "items": _schema({"number": {"type": "integer"}, "quote": text, "applies": ANSWER})}})
 
 
-CONFIRM_SCHEMA = _schema({"studied": {"type": "string"}, "why_it_could_match": {"type": "string"}, "answer": ANSWER})
+CONFIRM_SCHEMA = _schema({"quote": {"type": "string"}, "studied": {"type": "string"}, "why_it_could_match": {"type": "string"}, "answer": ANSWER})
 
 
 def build_prompt(title: str, abstract: str, pico: dict, exclusions: list[str]) -> str:
@@ -67,14 +68,16 @@ def build_prompt(title: str, abstract: str, pico: dict, exclusions: list[str]) -
         "intervention.quote: copy the exact words that say what was given, applied or examined. Never leave it empty.\n"
         "intervention.studied: what was given, or 'none'.\n"
         "intervention.answer: same rule for the wanted intervention; 'no' if none was given or it is a different kind.\n"
-        "exclusion.number: the number of the one exclusion criterion that clearly applies, or 0 if none applies.\n"
-        "exclusion.quote: the exact words that show it, or empty."
+        "exclusions: one entry per exclusion criterion, in order. quote: the exact words that show what kind of study or "
+        "treatment this is with regard to that criterion. applies: 'yes' only if the criterion clearly describes this "
+        "record, otherwise 'no'."
     )
 
 
 def confirm_prompt(title: str, abstract: str, claim: str) -> str:
     return (
         f"TITLE: {title}\nABSTRACT: {abstract}\n\n{claim}\n"
+        "quote: copy the exact words of the TITLE or ABSTRACT that best show this. Never leave it empty.\n"
         "studied: say what the record actually reports about this in a few words.\n"
         "why_it_could_match: give the best argument that the answer is yes; synonyms and specific examples count.\n"
         "answer: 'yes', 'no' or 'unclear'. Say 'no' only if the argument clearly fails."
@@ -109,22 +112,22 @@ def decide(raw: dict, source: str, exclusions: list[str]) -> dict:
             if ev:
                 return {"decision": "X", "criterion": label, "reason": str(part(name).get("studied") or "")[:200],
                         "evidence": ev, "_check": name}
-            unproven = f"{label} 가능성(근거 문장을 확인하지 못함)"
-    try:
-        num = int(part("exclusion").get("number") or 0)
-    except (TypeError, ValueError):
-        num = 0
-    if 1 <= num <= len(exclusions):
-        ev = find_quote(part("exclusion").get("quote"), source)
-        if ev:
-            return {"decision": "X", "criterion": f"배제기준 {num}", "reason": exclusions[num - 1][:200], "evidence": ev,
-                    "_check": num}
-        # 근거를 못 댄 배제기준은 무시한다: P·I가 맞으면 O로 남아 사람이 읽는다
+            unproven = unproven or name
+    rows = raw.get("exclusions")
+    for num, (text, v) in enumerate(zip(exclusions, rows if isinstance(rows, list) else []), 1):
+        if isinstance(v, dict) and str(v.get("applies", "")).strip().lower() == "yes":
+            ev = find_quote(v.get("quote"), source)
+            if ev:
+                return {"decision": "X", "criterion": f"배제기준 {num}", "reason": text[:200], "evidence": ev, "_check": num}
+            # 근거를 못 댄 배제기준은 무시한다: P·I가 맞으면 O로 남아 사람이 읽는다
     if not unproven and all(a == "yes" for a in ans.values()):
         return {"decision": "O", "criterion": "", "reason": str(part("intervention").get("studied") or "")[:200],
                 "evidence": find_quote(part("intervention").get("quote"), source)
                 or find_quote(part("population").get("quote"), source)}
-    return {"decision": "?", "criterion": "", "reason": unproven or "제목·초록만으로 판단하기 어려움", "evidence": ""}
+    if unproven:                                    # 근거 문장을 못 찾은 '불일치' → judge()가 근거를 다시 묻는다
+        return {"decision": "?", "criterion": "", "reason": f"{CRITERIA[unproven]} 가능성(근거 문장을 확인하지 못함)",
+                "evidence": "", "_check": unproven}
+    return {"decision": "?", "criterion": "", "reason": "제목·초록만으로 판단하기 어려움", "evidence": ""}
 
 
 def judge(title, abstract, pico: dict, exclusions: list[str], model: str, ask=None) -> dict | None:
@@ -138,9 +141,10 @@ def judge(title, abstract, pico: dict, exclusions: list[str], model: str, ask=No
               fmt=_screen_schema(len(exclusions)))
     if raw is None:
         return None
-    d = decide(raw, f"{title}\n{abstract}", exclusions)
+    source = f"{title}\n{abstract}"
+    d = decide(raw, source, exclusions)
     check = d.pop("_check", None)
-    if d["decision"] != "X":
+    if check is None:
         return d
     if isinstance(check, int):
         claim, keep = f"QUESTION: Does this exclusion criterion apply to the record? Criterion: {exclusions[check - 1]}", "yes"
@@ -151,7 +155,12 @@ def judge(title, abstract, pico: dict, exclusions: list[str], model: str, ask=No
     again = ask(confirm_prompt(title, abstract, claim), model, system=SYSTEM, timeout=300, fmt=CONFIRM_SCHEMA)
     if again is None:
         return None
-    if str(again.get("answer", "")).strip().lower() == keep:
+    agree = str(again.get("answer", "")).strip().lower() == keep
+    if d["decision"] == "?":
+        ev = find_quote(again.get("quote"), source) if agree else ""
+        return {"decision": "X", "criterion": CRITERIA[check], "reason": str(again.get("studied") or "")[:200],
+                "evidence": ev} if ev else d
+    if agree:
         return d
     return {"decision": "?", "criterion": "", "reason": f"두 번 물었을 때 답이 달랐음: {d['criterion']} ({d['reason']})"[:200],
             "evidence": d["evidence"]}

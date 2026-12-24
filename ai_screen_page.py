@@ -12,8 +12,8 @@ from utils import dataframe_to_excel_bytes
 
 JOB, PULL = "ai_screen", "ai_pull"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-DEFAULT_MODEL = "qwen2.5:7b"
-MODELS = {"qwen2.5:7b": "권장 · 4.7GB · 메모리 8GB 이상", "qwen2.5:1.5b": "가볍고 빠름 · 1GB · 정확도 낮음"}
+DEFAULT_MODEL = "qwen3:4b"          # tools/bench_ai_screening.py로 고름, Apache-2.0
+MODELS = {"qwen3:4b": "권장 · 2.5GB · 메모리 8GB 이상"}
 
 
 @st.cache_data(ttl=10, show_spinner=False)
@@ -65,6 +65,10 @@ def render(active: str, records, pico: dict, log_activity) -> None:
         opts = models or [pref]
         model = c1.selectbox("AI 모델 (내 PC의 Ollama)", opts, index=opts.index(pref) if pref in opts else 0,
                              key="ais_model", disabled=running)
+        if model != DEFAULT_MODEL and not running:
+            st.caption(f"시험해 본 모델 중에는 {DEFAULT_MODEL}가 가장 정확했습니다. 다른 모델은 적격 문헌을 잘못 제외할 수 있습니다.")
+            if DEFAULT_MODEL not in models:
+                _setup(active, models, ok)
         same = bool(state) and state.get("fingerprint") == A.fingerprint(pico, model)
         left = len(records) - (A.counts(records, state)["judged"] if same else 0)
         if state and not same:
