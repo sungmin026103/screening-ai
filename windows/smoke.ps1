@@ -49,7 +49,7 @@ Start-Process $lnk; WaitUp 90 | Out-Null
 $t = "$env:RUNNER_TEMP\t"; Copy-Item "$inst\app" $t -Recurse; Copy-Item "$root\tests" "$t\tests" -Recurse
 Copy-Item "$root\test_*.py", "$root\selftest_*.py", "$root\pytest.ini" $t; Copy-Item "$root\tools", "$root\docs" $t -Recurse
 $py = "$inst\python\python.exe"
-& $py -m pip install -q --target "$env:RUNNER_TEMP\pt" pytest==9.1.1
+& $py -m pip install -q --target "$env:RUNNER_TEMP\pt" pytest==9.1.1 reportlab==5.0.1
 $old = $env:PATH; $env:PATH = "$inst\tesseract;$old"; $env:TESSDATA_PREFIX = "$inst\tesseract\tessdata"
 $env:PYTHONPATH = "$env:RUNNER_TEMP\pt"; $env:PYTHONUTF8 = "1"
 Push-Location $t
