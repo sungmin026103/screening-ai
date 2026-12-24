@@ -107,8 +107,8 @@ def watchdog(step: float = 2.0) -> None:
 def serve(port: int) -> None:
     sys.stdout = sys.stderr = open(LOG, "w", encoding="utf-8", buffering=1)      # pythonw에는 콘솔이 없다
     os.chdir(APP)
+    from streamlit.web import cli                               # 스레드보다 먼저: 동시에 import하면 교착된다
     threading.Thread(target=watchdog, daemon=True).start()
-    from streamlit.web import cli
     sys.argv = ["streamlit", "run", str(APP / "app.py"), "--server.address=127.0.0.1", f"--server.port={port}",
                 "--server.headless=true", "--server.fileWatcherType=none", "--browser.gatherUsageStats=false",
                 "--client.toolbarMode=viewer", "--global.developmentMode=false"]
