@@ -9,3 +9,4 @@ data/projects/*
 !data/projects/.gitkeep
 .superpowers/
 .verify/
+dist/

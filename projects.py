@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import shutil
 from datetime import datetime
@@ -10,7 +11,8 @@ import pandas as pd
 from utils import load_json, save_json
 
 ROOT = Path(__file__).resolve().parents[0]
-PROJECTS_DIR = ROOT / "data" / "projects"
+# Windows 설치판은 설치 폴더 밖(사용자 폴더)에 저장해 업데이트·제거 때 데이터가 지워지지 않게 한다(windows/launcher.py)
+PROJECTS_DIR = Path(os.environ.get("SRSTUDIO_PROJECTS_DIR") or ROOT / "data" / "projects")
 
 
 def slugify(name: str) -> str:

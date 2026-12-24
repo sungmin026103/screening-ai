@@ -8,6 +8,10 @@ Streamlit application for systematic-review literature management, AI-assisted t
 
 > **VER 30 screening policy:** the required human-validation set is fixed at 200 records. All 200 must be labelled O/X. Auto-exclusion is enabled only after the fold-held-out operational quality gate passes; otherwise the model may rank records but `AUTO_EXCLUDE` remains locked.
 
+## Windows 설치판
+
+[SR-Studio-Setup.exe 받기](https://github.com/sungmin026103/screening-ai/releases/download/windows/SR-Studio-Setup.exe) → 실행하면 바탕화면에 SR Studio가 생깁니다. Python 설치는 필요 없습니다. 업데이트도 같은 파일을 다시 받아 설치하면 되고, 프로젝트 데이터(`사용자 폴더\SR Studio\projects`)는 유지됩니다.
+
 ## Included features
 
 - Project workspace

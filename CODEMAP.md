@@ -129,3 +129,11 @@
 | 메타회귀(수치형 조절변수 자동) · 용량-반응 · PET-PEESE · 유의/비유의 zip | advanced.py | `run_regressions`, `continuous_moderators`, `petpeese_fig`, `build_regression_zip` | tests/app/test_meta_tabs.py |
 | 시트 안 Outcome_domain별 outcome 분리 | extraction.py | `split_by_domain` | tests/app/test_meta_tabs.py |
 | 논문 Methods 초안 (기존 논문 구성 · 모르는 값은 [빈칸] · docx) — 메타분석 7번째 탭 | methods_writer.py | `build_methods`, `summarize_results`, `to_docx`, `to_text`; UI `meta_page._methods_tab` | tests/test_methods_writer.py, tests/app/test_meta_tabs.py |
+
+## Windows 설치판
+
+| 기능 | 파일 | 주요 함수 | 테스트 |
+|---|---|---|---|
+| 더블클릭 실행기: 서버 켜기 → 앱 창 → 창 닫으면 자동 종료. 데이터는 `%USERPROFILE%\SR Studio\projects` | windows/launcher.py | `start`, `serve`, `stop`, `watchdog` | tests/test_windows_launcher.py |
+| 설치 파일 만들기(전용 Python + 앱 + tesseract → NSIS) | windows/build.ps1, windows/installer.nsi | - | windows/smoke.ps1 (GitHub Windows 서버에서 설치·실행·업데이트·제거) |
+| main에 올릴 때마다 자동 빌드 → Releases `windows` 교체 | .github/workflows/windows.yml | - | - |

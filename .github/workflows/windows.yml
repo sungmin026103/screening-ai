@@ -1,0 +1,40 @@
+# main에 올릴 때마다 Windows 설치 파일을 만들어 실제로 설치·실행해 본 뒤 Releases의 "windows" 항목을 교체한다.
+name: windows-installer
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: windows-installer
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        shell: pwsh
+        run: ./windows/build.ps1 -Version "37.${{ github.run_number }}"
+      - name: Install, run, update, uninstall
+        shell: pwsh
+        run: ./windows/smoke.ps1
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: windows-screen
+          path: dist/screen.png
+          if-no-files-found: ignore
+      - name: Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="SR Studio for Windows 37.${{ github.run_number }}"
+          notes="SR-Studio-Setup.exe를 받아 실행하세요. 업데이트도 같은 파일을 다시 받아 설치하면 됩니다(프로젝트 데이터는 유지). commit ${GITHUB_SHA::7}"
+          gh release view windows >/dev/null 2>&1 || gh release create windows --target "$GITHUB_SHA" --title "$title" --notes "$notes"
+          gh release upload windows dist/SR-Studio-Setup.exe --clobber
+          gh release edit windows --title "$title" --notes "$notes" --latest
