@@ -123,3 +123,39 @@ def test_range_after_value_is_ignored_and_n_kept_in_raw():
 
 def test_sentence_starting_with_table_is_not_a_caption():
     assert T.find_tables(make(ROWS, caption="Table 2 shows the muscle weight of all groups"))[0] == []
+
+
+def _two_tables(below):
+    """표 두 개. below면 제목이 표 아래: 표 1 제목 밑에 표 2 값이 온다."""
+    b = io.BytesIO()
+    c = canvas.Canvas(b, pagesize=A4)
+    H, y = A4[1], 80
+
+    def t(x, y, s, sz=8):
+        c.setFont("Helvetica", sz)
+        c.drawString(x, H - y, s)
+    for k, (cap, label, v) in enumerate((("Table 1. Weights. Values are mean ± SD (n = 8).", "Weight", ["10.0 ± 1.0", "12.0 ± 1.1"]),
+                                         ("Table 2. Lipids. Values are mean ± SEM (n = 5).", "TG", ["80.0 ± 3.0", "60.0 ± 2.0"]))):
+        if not below:
+            t(60, y, cap)
+            y += 14
+        for x, h in ((230, "HFD"), (390, "HFD+X")):
+            t(x, y, h)
+        for i in range(3):
+            y += 13
+            t(60, y, f"{label} {i}")
+            for x, q in zip((220, 385), v):
+                t(x, y, q)
+        y += 14
+        if below:
+            t(60, y, cap)
+        y += 40
+    c.save()
+    return b.getvalue()
+
+
+@pytest.mark.parametrize("below", [False, True])
+def test_caption_position_never_swaps_tables(below):
+    ts, _ = T.find_tables(_two_tables(below))
+    got = {t.name: (t.rows[0].label, t.rows[0].cells[1].mean, "SEM" in t.caption + t.notes) for t in ts}
+    assert got == {"1": ("Weight 0", 12.0, False), "2": ("TG 0", 60.0, True)}

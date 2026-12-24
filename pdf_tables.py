@@ -220,6 +220,7 @@ def find_tables(data: bytes, max_pages: int = 60) -> tuple[list[Table], list[str
     with pdfplumber.open(io.BytesIO(data)) as pdf:
         texts = " ".join((p.extract_text() or "") for p in pdf.pages[:max_pages])
         six = bool(MEAN_SIX.search(texts)) and "±" not in texts
+        below = _caption_side([p for p in pdf.pages[:max_pages] if "±" in (p.extract_text() or "")])
         for no, page in enumerate(pdf.pages[:max_pages], 1):
             sideways = sum(1 for c in page.chars if not c.get("upright", True))
             if sideways > 0.5 * max(len(page.chars), 1) and sideways > 200:
@@ -228,7 +229,7 @@ def find_tables(data: bytes, max_pages: int = 60) -> tuple[list[Table], list[str
                 if not got and CAPTION.search(page.extract_text() or "") is None and "elbaT" in re.sub(r"\s", "", page.extract_text() or ""):
                     warns.append(f"{no}쪽: 옆으로 누운 표를 읽지 못했습니다. 직접 확인하세요.")
                 continue
-            tables += _page_tables(page, no, six)
+            tables += _page_tables(page, no, six, below)
     if len(texts.strip()) < 200:
         warns.append("글자가 없는(스캔) PDF라 표를 읽지 못합니다. 직접 입력하세요.")
     return tables, warns
@@ -258,59 +259,150 @@ def _sideways(data: bytes, no: int, six: bool) -> list[Table]:
     return []
 
 
-def _page_tables(page, no: int, six: bool) -> list[Table]:
-    lines = _lines(page)
-    if not lines:
-        return []
-    mid = float(page.width) / 2
-    rules = [(e["x0"], e["x1"], e["top"]) for e in page.edges if e["orientation"] == "h" and e["x1"] - e["x0"] > 15]
+def _captions(lines, mid, no) -> list[dict]:
     caps = []
     for li, line in enumerate(lines):
         for wi, w in enumerate(line):
-            if not re.match(r"^(Table|TABLE|Supplementary)", w["text"]) or (wi and w["x0"] - line[wi - 1]["x1"] < 10):
+            word = w["text"]
+            if word == "T" and wi + 1 < len(line) and line[wi + 1]["text"].upper().startswith("ABLE"):     # 작은 대문자
+                word = "TABLE"
+            if not re.match(r"^(Table|TABLE|Supplementary)", word) or (wi and w["x0"] - line[wi - 1]["x1"] < 10):
                 continue
-            side = [x for x in line[wi:]]
+            side = line[wi:]
             for k in range(1, len(side)):                       # 두 단 사이 여백에서 끊는다
                 if side[k]["x0"] - side[k - 1]["x1"] > 10 and side[k]["x0"] > mid - 5 and w["x0"] < mid - 40:
                     side = side[:k]
                     break
-            text = " ".join(x["text"] for x in side)
-            if CAPTION.match(text) and not re.match(r"^\w+\s*\w+\s*(?:[,;)]|(?:shows?|presents?|summari[sz]es|lists?|and|indicates?|illustrates?|displays?|"
-                                                    r"reports?|provides?|describes?|contains?|demonstrates?|in|were|was|are|is|also)\b)", text):
-                caps.append((li, w["x0"], side[-1]["x1"], CAPTION.match(text).group(1), w["top"]))
+            text = re.sub(r"^T ABLE", "TABLE", " ".join(x["text"] for x in side))
+            m = CAPTION.match(text)
+            if m and not _MENTION.match(text):
+                caps.append({"li": li, "x0": w["x0"], "x1": side[-1]["x1"], "name": m.group(1), "top": w["top"],
+                             "words": side, "size": w["size"]})
             else:
                 DEBUG.append(f"p{no} 제목 아님: {text[:60]}")
+    return caps
+
+
+_MENTION = re.compile(r"^\w+\s*\w+\s*(?:[,;)]|(?:shows?|presents?|summari[sz]es|lists?|and|indicates?|illustrates?|displays?|"
+                      r"reports?|provides?|describes?|contains?|demonstrates?|in|were|was|are|is|also)\b)")
+_NUMERIC = re.compile(rf"{PM}|^\(?[-−]?\d+[.·]\d+\)?")
+
+
+def _spills(block, x0, mid) -> bool:
+    """제목 쪽 반쪽에 숫자가 있는 줄의 절반 이상에서 반대쪽에도 숫자가 이어지면 전체 폭 표."""
+    both = one = 0
+    for ln in block:
+        pm = [w["x0"] for w in ln if _NUMERIC.search(w["text"])]
+        here = [x for x in pm if (x < mid) == (x0 < mid - 30)]
+        if here:
+            one += 1
+            both += len(here) < len(pm)
+    return one > 0 and both >= 0.5 * one
+
+
+def _region(c: dict, caps, lines, rules, mid, width, height) -> tuple[float, float, float, float, bool]:
+    """이 제목이 가리키는 표가 있을 가로·세로 범위 (left, right, 위, 아래, 옆 제목?)."""
+    x0, x1, top = c["x0"], c["x1"], c["top"]
+    if x0 > mid - 30:                                            # 제목이 표 오른쪽에 놓인 학술지
+        for a, b, y in rules:
+            if a < mid - 30 and mid < b <= x0 + 5 and top - 20 <= y <= top + 80:
+                nxt = min((o["top"] for o in caps if o["top"] > top + 20), default=height)
+                return 0, x0 - 2, top - 20, nxt - 8, True
+    nxt = min((o["top"] for o in caps if o["top"] > top + 3), default=height)
+    near = abs((x0 + x1) / 2 - mid) < 25
+    # 다른 표·쪽 장식의 가로줄에 속지 않게: 제목과 같은 곳에서 시작하거나(왼쪽 정렬) 제목이 가운데 놓인 경우만
+    wide = any(a < mid - 30 and b > mid + 30 and (a <= x0 + 40 if x0 < mid - 30 else near)
+               for a, b, y in rules if top < y < min(top + 260, nxt)) or (x0 < mid - 30 and x1 > mid + 30)
+    beside = any(o is not c and abs(o["top"] - top) < 60 and (o["x0"] > mid - 30) != (x0 > mid - 30) for o in caps)
+    if not wide and not beside and (x0 < mid - 30 or near):      # 제목은 짧아도 값이 가운데 너머까지 이어지는 표
+        wide = _spills(_cut(lines, 0, width, top - 1, nxt)[:40], x0, mid)
+    left, right = (0, width) if wide else (0, mid + 4) if x0 < mid - 30 else (mid - 6, width)
+    stop = min((o["top"] for o in caps if o["top"] > top + 3 and left - 2 <= o["x0"] <= right), default=height)
+    return left, right, top - 1, stop, False
+
+
+def _cut(lines, left, right, y0, y1) -> list[list[dict]]:
     out = []
-    for ci, (li, x0, x1, name, top) in enumerate(caps):
-        # 이 표의 가로 범위: 가운데를 가로지르는 가로줄이나, 좌우 같은 줄에 값이 있으면 전체 폭
-        below = [r for r in rules if top < r[2] < top + 260]
-        nxt = min((c[4] for c in caps if c[4] > top + 3), default=float(page.height))
-        # 다른 표·쪽 장식의 가로줄에 속지 않게: 제목과 같은 곳에서 시작하거나(왼쪽 정렬) 제목이 가운데 놓인 경우만
-        wide = any(r[0] < mid - 30 and r[1] > mid + 30 and (r[0] <= x0 + 40 if x0 < mid - 30 else abs((x0 + x1) / 2 - mid) < 25)
-                   for r in below if r[2] < nxt) or (x0 < mid - 30 and x1 > mid + 30)
-        beside = any(c is not caps[ci] and abs(c[4] - top) < 60 and (c[1] > mid - 30) != (x0 > mid - 30) for c in caps)
-        if not wide and not beside and (x0 < mid - 30 or abs((x0 + x1) / 2 - mid) < 25):                              # 제목은 짧아도 값이 가운데 너머까지 이어지는 표
-            both = one = 0
-            for ln in lines[li:li + 40]:
-                if min(w["top"] for w in ln) >= nxt - 1:
-                    break
-                pm = [w["x0"] for w in ln if re.search(rf"{PM}|^\(?[-−]?\d+[.·]\d+\)?", w["text"])]
-                here = [x for x in pm if (x < mid) == (x0 < mid - 30)]
-                if here:
-                    one += 1
-                    both += len(here) < len(pm)
-            wide = one > 0 and both >= 0.5 * one
-        left, right = (0, float(page.width)) if wide else (0, mid + 4) if x0 < mid - 30 else (mid - 6, float(page.width))
-        stop = min((c[4] for c in caps if c[4] > top + 3 and left - 2 <= c[1] <= right), default=float(page.height))
-        sub = []
-        for ln in lines[li:]:
-            ws = [w for w in ln if w["x0"] >= left - 1 and w["x1"] <= right + 1]
-            if ws and min(w["top"] for w in ws) < stop - 1:
-                sub.append(ws)
-        t = _build(sub, name, no, rules, six)
+    for ln in lines:
+        ws = [w for w in ln if w["x0"] >= left - 1 and w["x1"] <= right + 1]
+        if ws and y0 <= min(w["top"] for w in ws) < y1 - 1:
+            out.append(ws)
+    return out
+
+
+def _above(c: dict, caps, lines, rules, mid, width) -> list[list[dict]]:
+    """제목이 표 아래에 놓인 학술지: 제목 바로 위에 이어진 표 줄(본문 문장이 나오면 거기서 끊는다)."""
+    prev = max((o["top"] for o in caps if o["top"] < c["top"] - 3 and abs(o["x0"] - c["x0"]) < 60), default=0)
+    wide = c["x1"] > mid + 30 or any(a <= c["x0"] + 40 and a < mid - 30 and b > mid + 30 and c["top"] - 400 < y < c["top"] for a, b, y in rules)
+    wide = wide or c["x0"] < mid - 30 and _spills(_cut(lines, 0, width, max(prev, c["top"] - 250), c["top"]), c["x0"], mid)
+    left, right = (0, width) if wide or c["x0"] > mid - 30 and abs((c["x0"] + c["x1"]) / 2 - mid) < 25 else \
+        (0, mid + 4) if c["x0"] < mid - 30 else (mid - 6, width)
+    block = _cut(lines, left, right, prev, c["top"])
+    out, seen = [], False
+    for ws in reversed(block):
+        segs = _segments(ws, VALUE)
+        if any(s.values for s in segs):
+            seen = True
+        elif len(segs) == 1 and len(segs[0].text) > (70 if seen else 200):
+            break
+        out.append(ws)
+        if len(out) > 70:
+            break
+    return out[::-1] if seen else []
+
+
+def _page_tables(page, no: int, six: bool, below: bool = False) -> list[Table]:
+    """below=True: 제목이 표 아래에 있는 학술지."""
+    lines = _lines(page)
+    if not lines:
+        return []
+    width, height = float(page.width), float(page.height)
+    mid = width / 2
+    rules = [(e["x0"], e["x1"], e["top"]) for e in page.edges if e["orientation"] == "h" and e["x1"] - e["x0"] > 15]
+    caps = _captions(lines, mid, no)
+    out = []
+    for c in caps:
+        if below:
+            sub = _above(c, caps, lines, rules, mid, width)
+            if not sub:
+                continue
+            t = _build([c["words"]] + sub, c["name"], no, rules, six)
+        else:
+            left, right, y0, y1, side = _region(c, caps, lines, rules, mid, width, height)
+            sub = _cut(lines, left, right, y0, y1)
+            if side:
+                sub = [c["words"]] + sub
+            t = _build(sub, c["name"], no, rules, six)
         if t is not None:
+            if below or side:                                    # 제목의 나머지 줄(SD/SEM·n 설명이 여기 있다)
+                rest = []
+                for ln in lines[c["li"] + 1:c["li"] + 25]:
+                    ws = [w for w in ln if w["x0"] >= c["x0"] - 3 and (w["x1"] <= width if below else True)]
+                    if not ws or min(w["top"] for w in ws) - (rest[-1][0]["bottom"] if rest else c["words"][0]["bottom"]) > 1.2 * c["size"] \
+                            or max(w["size"] for w in ws) > c["size"] + 0.6:
+                        break
+                    rest.append(ws)
+                t.caption = _join([t.caption] + [w["text"] for ws in rest for w in ws])[:1200]
             out.append(t)
     return out
+
+
+def _caption_side(pages) -> bool:
+    """논문 전체에서 표 제목이 표 아래에 놓이는가. 위아래 중 한쪽에만 값이 있는 제목으로 센다."""
+    up = down = 0
+    for page in pages:
+        lines = _lines(page)
+        width, mid = float(page.width), float(page.width) / 2
+        rules = [(e["x0"], e["x1"], e["top"]) for e in page.edges if e["orientation"] == "h" and e["x1"] - e["x0"] > 15]
+        caps = _captions(lines, mid, 0)
+        for c in caps:
+            left, right, y0, y1, side = _region(c, caps, lines, rules, mid, width, float(page.height))
+            under = side or any(g.values for ln in _cut(lines, left, right, c["words"][0]["bottom"] - 1, y1)
+                                for g in _segments(ln, VALUE))
+            over = bool(_above(c, caps, lines, rules, mid, width))
+            up += under and not over
+            down += over and not under
+    return down > up
 
 
 def _build(lines, name, no, rules, six) -> Table | None:

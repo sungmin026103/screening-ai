@@ -166,11 +166,12 @@ def truth(xml):
                 and len(set(grid[heads].values())) > 2 and not any(re.fullmatch(r"[<\d.\s–-]+", v or "x") for v in grid[heads].values()):
             heads += 1
         for r in grid[heads:]:
+            lab = " ".join(dict.fromkeys(v for c, v in sorted(r.items()) if v and not re.search(r"\d", v) or c == 0)).strip()
             for c, v in r.items():
                 for m in T.VALUE.finditer(v):
                     head = " ".join(dict.fromkeys(grid[h].get(c, "") for h in range(heads)))
                     head = re.sub(r"\(?(mean|±|S\.?E\.?M?|S\.?D)\)?\.?", " ", head)
-                    out.append((r.get(0, ""), head, *(norm(m.group(i)) for i in (1, 2)), ti))
+                    out.append((lab, head, *(norm(m.group(i)) for i in (1, 2)), ti))
     return out
 
 
