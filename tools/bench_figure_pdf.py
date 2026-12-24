@@ -5,6 +5,7 @@
 import base64
 import collections
 import io
+import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -22,7 +23,8 @@ COLS, ROWS, CW, CH = 5, 4, 380, 330
 
 def main(which: str, n: int, out: Path) -> None:
     out.mkdir(exist_ok=True)
-    pool = B.ids(B.OFFSET[which] + 3 * n)[B.OFFSET[which]:]
+    listing = B.CACHE / f"ids_{which}.json"
+    pool = json.loads(listing.read_text()) if listing.exists() else B.ids(B.OFFSET[which] + 3 * n)[B.OFFSET[which]:]
     with ThreadPoolExecutor(6) as ex:
         got = [(p, r[1]) for p, r in zip(pool, ex.map(B.paper, pool)) if isinstance(r, tuple)][:n]
     c, tiles = collections.Counter(), []
@@ -37,7 +39,12 @@ def main(which: str, n: int, out: Path) -> None:
         for f in figs:
             for k, png in enumerate(FP.panels(FP.image(pdf, f))):
                 c["그래프 칸"] += 1
-                r = FA.analyze(png)
+                try:
+                    r = FA.analyze(png)
+                except Exception as e:  # noqa: BLE001
+                    c["오류"] += 1
+                    print("!!", pmc, f.name, k + 1, type(e).__name__, e)
+                    continue
                 kind = "없음" if not r.items else r.items[0].kind
                 c[f"{kind}·축 {'됨' if r.ok else '안 됨'}"] += 1
                 if kind == "bar" and r.ok and len(r.items) >= 2:

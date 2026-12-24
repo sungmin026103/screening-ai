@@ -774,6 +774,8 @@ def _x_labels(im, ax: Axis, items):
     W, H = im.size
     y0 = ax.base_bottom + 3
     y1 = min(H, y0 + max(30, int(0.18 * (ax.base - ax.top))))
+    if y1 - y0 < 8:                                       # 축이 그림 맨 아래에 붙어 이름이 잘린 그림
+        return
     box = (max(0, ax.x0 - 10), y0, W, y1)
     crop = im.convert("L").crop(box)
     f = float(min(4.0, 6000.0 / max(1, crop.width)))

@@ -51,6 +51,16 @@ def test_uneven_bars_are_not_sure():
     assert len(r.items) == 2 and not any(i.sure for i in r.items) and any("폭" in m for m in r.messages)
 
 
+def test_axis_at_the_bottom_edge_does_not_crash():
+    from PIL import Image
+    im = Image.open(io.BytesIO(bars()))
+    cut = FA.analyze(bars()).axis.bottom + 4
+    b = io.BytesIO()
+    up = FA._load(bars())[4]
+    im.crop((0, 0, im.width, cut // up)).save(b, "PNG")
+    FA.analyze(b.getvalue(), (0.0, 25.0, False))
+
+
 def chart_pdf(png: bytes, caption: str) -> bytes:
     pytest.importorskip("reportlab")
     from reportlab.lib.utils import ImageReader

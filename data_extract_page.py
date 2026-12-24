@@ -255,7 +255,10 @@ def _panels(sha: str, k: int, _data: bytes, _fig):
 
 @st.cache_data(show_spinner="그래프를 읽는 중...", max_entries=200)
 def _read_graph(png: bytes, manual: tuple | None):
-    r = FA.analyze(png, manual)
+    try:
+        r = FA.analyze(png, manual)
+    except Exception as exc:  # noqa: BLE001 - 읽지 못하는 그림 하나가 화면 전체를 멈추지 않게
+        return {"items": [], "overlay": None, "ok": False, "messages": [f"이 그래프는 읽지 못했습니다({type(exc).__name__}). 「Figure 값 추출」의 직접 찍기를 쓰세요."]}
     return {"items": [{"label": i.label, "mean": i.mean, "error": i.error, "sure": i.sure} for i in r.items], "overlay": r.overlay,
             "messages": r.messages, "ok": r.ok}
 
