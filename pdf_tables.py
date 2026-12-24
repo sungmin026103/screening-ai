@@ -1,0 +1,396 @@
+"""PDF 표에서 '평균 ± 오차' 칸을 원문 그대로 읽는다(AI를 쓰지 않는다 → 숫자를 지어낼 수 없다).
+
+순서: 글자 좌표 → 줄 → 칸(가로 간격) → '평균 ± 오차' 칸의 세로 정렬로 열 → 머리글·행 이름 연결.
+확실하지 않으면 값을 내지 않거나(열이 겹침) 표·칸에 flags를 단다. 칸마다 쪽·좌표·원문을 남겨 화면에서 원본과 대조한다.
+"""
+from __future__ import annotations
+
+import io
+import re
+from dataclasses import dataclass, field
+
+NUM = r"[-−–]?\s?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.·]\d+)?|\.\d+)"
+PM = r"(?:±|\+\s?/\s?[-−–]|\+[-−–]|∓)"
+MARK = r"(?:\s*(?:[*#†‡§¶$&^@]+|[a-zA-Z]{1,3}(?:,[a-zA-Z])*|,))*"
+VALUE = re.compile(rf"({NUM})\s*{PM}\s*({NUM})\s*%?({MARK})")
+PAREN = re.compile(rf"({NUM})\s*\(\s*({NUM})\s*\)({MARK})")
+SIX = re.compile(rf"({NUM}) 6 ({NUM})({MARK})")          # 옛 PDF: ± 글자가 6으로 저장된 경우
+CAPTION = re.compile(r"^(?:Supplementary\s+)?Table\s*(\d+|[IVX]+|S\d+)\b\s*[.:|]?", re.I)
+MEAN_PAREN = re.compile(r"means?\s*(?:values?\s*)?\(\s*(?:±\s*)?(?:S\.?D|S\.?E|standard)", re.I)
+MEAN_SIX = re.compile(r"means?\s*(?:values?\s*)?6\s*(?:S\.?\s?D|S\.?\s?E|standard)", re.I)
+
+
+@dataclass
+class Cell:
+    raw: str
+    mean: float
+    disp: float
+    mean_text: str
+    disp_text: str
+    bbox: tuple                 # (x0, top, x1, bottom) pt
+
+
+@dataclass
+class Row:
+    section: str
+    label: str
+    cells: dict                 # 열 번호 → Cell
+    texts: dict = field(default_factory=dict)     # 이름 칸과 값 칸 사이의 글자 칸(예: n 열)
+    headers: list | None = None  # 표 중간에 머리글이 다시 나오면 그 아래 행의 머리글
+
+
+@dataclass
+class Table:
+    page: int                   # 1부터
+    name: str
+    caption: str
+    notes: str
+    headers: list[str]
+    rows: list[Row]
+    bbox: tuple
+    flags: list[str] = field(default_factory=list)
+
+
+def to_float(s: str) -> float:
+    s = re.sub(r"\s", "", s).replace("−", "-").replace("–", "-").replace("·", ".")
+    return float(s.replace(",", ""))
+
+
+@dataclass
+class Seg:
+    text: str
+    x0: float
+    x1: float
+    top: float
+    bottom: float
+    size: float
+    values: list = field(default_factory=list)
+
+    @property
+    def mid(self):
+        return (self.x0 + self.x1) / 2
+
+
+def _lines(page) -> list[list[dict]]:
+    """글자 → 줄. 위첨자(작고 올라간 글자)는 버린다: '0.42¹'의 각주 번호가 숫자에 붙는 사고를 막는다."""
+    words = page.extract_words(x_tolerance=1.5, y_tolerance=2, extra_attrs=["size"], keep_blank_chars=False)
+    words = [w for w in words if w.get("upright", True)]
+    rows: list[list[dict]] = []
+    for w in sorted(words, key=lambda w: (w["top"] + w["bottom"]) / 2):
+        c = (w["top"] + w["bottom"]) / 2
+        for r in reversed(rows[-3:]):
+            big = max(r, key=lambda x: x["size"])
+            if big["top"] - 1 <= c <= big["bottom"] + 1 and abs(c - (big["top"] + big["bottom"]) / 2) < 0.55 * big["size"]:
+                r.append(w)
+                break
+        else:
+            rows.append([w])
+    out = []
+    for r in rows:
+        r.sort(key=lambda w: w["x0"])
+        keep = []
+        for i, w in enumerate(r):
+            near = [x["size"] for x in r if x is not w and abs(x["x0"] - w["x0"]) < 90]
+            base = max(near, default=w["size"])
+            if w["size"] < 0.82 * base:
+                ref = min((x for x in r if x["size"] >= 0.95 * base), key=lambda x: abs(x["x0"] - w["x0"]), default=None)
+                if ref is not None and w["bottom"] < ref["bottom"] - 0.12 * base:      # 위첨자
+                    continue
+            keep.append(w)
+        if keep:
+            out.append(keep)
+    return sorted(out, key=lambda r: min(w["top"] for w in r))
+
+
+def _segments(line: list[dict], value_re) -> list[Seg]:
+    """한 줄 → 칸. 칸 사이 간격은 글자 크기의 0.75배 이상. ± 앞뒤는 넓어도 잇는다."""
+    segs: list[Seg] = []
+    for w in line:
+        t = w["text"]
+        if segs:
+            s = segs[-1]
+            gap = w["x0"] - s.x1
+            joint = re.match(rf"^{PM}", t) or re.search(rf"{PM}$", s.text)
+            if gap < 0.75 * w["size"] or (joint and gap < 3 * w["size"]):
+                s.text += ("" if gap < 0.12 * w["size"] else " ") + t
+                s.x1, s.top, s.bottom = max(s.x1, w["x1"]), min(s.top, w["top"]), max(s.bottom, w["bottom"])
+                continue
+        segs.append(Seg(t, w["x0"], w["x1"], w["top"], w["bottom"], w["size"]))
+    out: list[Seg] = []
+    for s in segs:
+        ms = list(value_re.finditer(s.text))
+        rest = value_re.sub("", s.text).strip(" ,;|")
+        if ms and not rest:
+            n = len(s.text)
+            for m in ms:                                        # 한 칸에 값이 여럿이면 글자 비율로 나눈다
+                q = Seg(m.group(0).strip(), s.x0 + (s.x1 - s.x0) * m.start() / n, s.x0 + (s.x1 - s.x0) * m.end() / n,
+                        s.top, s.bottom, s.size) if len(ms) > 1 else s
+                q.values = [m]
+                out.append(q)
+        elif ms and ms[-1].end() >= len(s.text.rstrip()) - 1 and len(ms) == 1 and ms[0].start() > 0 \
+                and re.search(r"[A-Za-z)%]\s$", s.text[:ms[0].start()]):       # '이름 12.3 ± 0.4'가 붙은 칸
+            cut = s.x0 + (s.x1 - s.x0) * ms[0].start() / len(s.text)
+            out.append(Seg(s.text[:ms[0].start()].strip(), s.x0, cut - 1, s.top, s.bottom, s.size))
+            out.append(Seg(ms[0].group(0).strip(), cut, s.x1, s.top, s.bottom, s.size, [ms[0]]))
+        else:
+            out.append(s)
+    return out
+
+
+def _overlap(a0, a1, b0, b1) -> float:
+    return min(a1, b1) - max(a0, b0)
+
+
+def _columns(rows: list[list[Seg]]) -> list[list[float]] | None:
+    """값 칸의 가로 범위를 겹치는 것끼리 묶는다. 한 줄의 두 값이 같은 열이 되면 None(구분 불가)."""
+    cols: list[list[float]] = []
+    for s in sorted((s for r in rows for s in r if s.values), key=lambda s: s.x0):
+        if cols and _overlap(cols[-1][0], cols[-1][1], s.x0, s.x1) > 0.15 * min(cols[-1][1] - cols[-1][0], s.x1 - s.x0):
+            cols[-1][1] = max(cols[-1][1], s.x1)
+        else:
+            cols.append([s.x0, s.x1])
+    for r in rows:
+        hit = [_col_of(s, cols) for s in r if s.values]
+        if len(hit) != len(set(hit)):
+            return None
+    return cols
+
+
+def _col_of(s: Seg, cols) -> int:
+    return max(range(len(cols)), key=lambda i: _overlap(cols[i][0], cols[i][1], s.x0, s.x1))
+
+
+def _header_cols(s: Seg, cols, rules) -> list[int]:
+    """머리글 칸이 가리키는 열. 바로 아래 가로줄이 여러 열에 걸치면 그 열 전부."""
+    for x0, x1, y in rules:
+        if s.bottom - 1 <= y <= s.bottom + 1.2 * s.size and x0 <= s.x0 + 3 and x1 >= s.x1 - 3:
+            under = [i for i, c in enumerate(cols) if x0 - 3 <= (c[0] + c[1]) / 2 <= x1 + 3]
+            if 1 < len(under) < len(cols):
+                return under
+    direct = [i for i, c in enumerate(cols) if _overlap(c[0], c[1], s.x0, s.x1) > 0]
+    if direct:
+        return direct
+    best = min(range(len(cols)), key=lambda i: abs((cols[i][0] + cols[i][1]) / 2 - s.mid))
+    width = max(cols[best][1] - cols[best][0], 20)
+    return [best] if abs((cols[best][0] + cols[best][1]) / 2 - s.mid) < width else []
+
+
+def _join(parts) -> str:
+    return re.sub(r"\s+", " ", " ".join(p for p in parts if p)).strip()
+
+
+def find_tables(data: bytes, max_pages: int = 60) -> tuple[list[Table], list[str]]:
+    """(표 목록, 경고)."""
+    import pdfplumber
+    tables, warns = [], []
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        texts = " ".join((p.extract_text() or "") for p in pdf.pages[:max_pages])
+        six = bool(MEAN_SIX.search(texts)) and "±" not in texts
+        for no, page in enumerate(pdf.pages[:max_pages], 1):
+            sideways = sum(1 for c in page.chars if not c.get("upright", True))
+            if sideways > 0.5 * max(len(page.chars), 1) and sideways > 200:
+                warns.append(f"{no}쪽: 옆으로 누운 표는 읽지 못합니다. 직접 확인하세요.")
+                continue
+            tables += _page_tables(page, no, six)
+    if len(texts.strip()) < 200:
+        warns.append("글자가 없는(스캔) PDF라 표를 읽지 못합니다. 직접 입력하세요.")
+    return tables, warns
+
+
+def _page_tables(page, no: int, six: bool) -> list[Table]:
+    lines = _lines(page)
+    if not lines:
+        return []
+    mid = float(page.width) / 2
+    rules = [(e["x0"], e["x1"], e["top"]) for e in page.edges if e["orientation"] == "h" and e["x1"] - e["x0"] > 15]
+    caps = []
+    for li, line in enumerate(lines):
+        for wi, w in enumerate(line):
+            if not re.match(r"^(Table|TABLE|Supplementary)", w["text"]) or (wi and w["x0"] - line[wi - 1]["x1"] < 10):
+                continue
+            side = [x for x in line[wi:]]
+            for k in range(1, len(side)):                       # 두 단 사이 여백에서 끊는다
+                if side[k]["x0"] - side[k - 1]["x1"] > 10 and side[k]["x0"] > mid - 5 and w["x0"] < mid - 40:
+                    side = side[:k]
+                    break
+            text = " ".join(x["text"] for x in side)
+            if CAPTION.match(text):
+                caps.append((li, w["x0"], side[-1]["x1"], CAPTION.match(text).group(1), w["top"]))
+    out = []
+    for ci, (li, x0, x1, name, top) in enumerate(caps):
+        # 이 표의 가로 범위: 가운데를 가로지르는 가로줄이나, 좌우 같은 줄에 값이 있으면 전체 폭
+        below = [r for r in rules if top < r[2] < top + 260]
+        nxt = min((c[4] for c in caps if c[4] > top + 3), default=float(page.height))
+        wide = any(r[0] < mid - 30 and r[1] > mid + 30 for r in below if r[2] < nxt) or (x0 < mid - 30 and x1 > mid + 30)
+        left, right = (0, float(page.width)) if wide else (0, mid + 4) if x0 < mid - 30 else (mid - 6, float(page.width))
+        stop = min((c[4] for c in caps if c[4] > top + 3 and left - 2 <= c[1] <= right), default=float(page.height))
+        sub = []
+        for ln in lines[li:]:
+            ws = [w for w in ln if w["x0"] >= left - 1 and w["x1"] <= right + 1]
+            if ws and min(w["top"] for w in ws) < stop - 1:
+                sub.append(ws)
+        t = _build(sub, name, no, rules, six)
+        if t is not None:
+            out.append(t)
+    return out
+
+
+def _build(lines, name, no, rules, six) -> Table | None:
+    plain = [" ".join(w["text"] for w in ln) for ln in lines]
+    head_text = " ".join(plain[:60])
+    value_re = VALUE
+    rows = [_segments(ln, value_re) for ln in lines]
+    flags = []
+    if not any(s.values for r in rows for s in r):
+        if MEAN_PAREN.search(head_text):
+            value_re = PAREN
+        elif six:
+            value_re = SIX
+            flags.append("이 PDF는 ± 기호가 6으로 저장돼 있습니다. 숫자를 원본과 꼭 대조하세요")
+        else:
+            return None
+        rows = [_segments(ln, value_re) for ln in lines]
+    vi = [i for i, r in enumerate(rows) if any(s.values for s in r)]
+    if not vi:
+        return None
+    first, last = vi[0], vi[0]
+    if first > 14:                                               # 캡션과 너무 멀다 → 본문에서 표를 언급한 줄
+        return None
+    for i in vi[1:]:                                             # 값 없는 줄이 5줄 넘게 이어지면 표가 끝난 것
+        gap = [r for r in rows[last + 1:i]]
+        prose = sum(1 for r in gap if len(r) == 1 and len(r[0].text) > 60)
+        if i - last > 6 or prose >= 2:
+            break
+        last = i
+    body = rows[first:last + 1]
+    cols = _columns(body)
+    if cols is None:
+        return Table(no, name, plain[0][:400], "", [], [], _bbox(lines[:last + 1]),
+                     ["열을 구분하지 못해 값을 읽지 않았습니다. 원본을 보고 직접 입력하세요"])
+    xl = cols[0][0]
+    # 캡션(표 이름 줄부터 머리글 전까지) / 머리글
+    h0 = 1
+    while h0 < first and not _is_header(rows[h0], cols, xl):
+        h0 += 1
+    caption = _join(plain[:h0])
+    headers = _headers(rows[h0:first], cols, rules, xl)
+    stub_head = _join(s.text for r in rows[h0:first] for s in r if s.x1 < xl - 2 and not _overlaps_any(s, cols))
+    out_rows, section, pending, cur_headers = [], "", [], None
+    for k, r in enumerate(body):
+        vals = [s for s in r if s.values]
+        rest = [s for s in r if not s.values]
+        labels = [s for s in rest if s.mid < xl]
+        if not vals:
+            over = [s for s in rest if s.mid >= xl]
+            if len(over) >= max(2, len(cols) / 2) and not any(re.fullmatch(r"[\d.,<>=\s]+", s.text) for s in over):
+                cur_headers = _headers([r], cols, rules, xl)     # 표 중간에 새 머리글
+                section, pending = _join(s.text for s in labels), []
+            elif labels:
+                pending.append(_join(s.text for s in labels))
+            continue
+        label = _join(s.text for s in labels[:1])
+        texts = {i: s.text for i, s in enumerate(labels[1:])}
+        row_flag_join = bool(pending) and (not label or re.match(r"^[a-z(\[/]", label))
+        if row_flag_join:
+            label = _join([pending.pop(), label])
+        if pending:
+            section, pending = _join(pending), []
+        cells = {}
+        for s in vals:
+            m = s.values[0]
+            cells[_col_of(s, cols)] = Cell(s.text, to_float(m.group(1)), abs(to_float(m.group(2))), m.group(1).strip(),
+                                           m.group(2).strip(), (s.x0, s.top, s.x1, s.bottom))
+        out_rows.append(Row(section, label, cells, texts, cur_headers))
+    # 마지막 행 이름이 다음 줄로 이어지는 경우는 notes에 섞일 수 있으므로 이름이 빈 행만 표시한다
+    if any(not r.label for r in out_rows):
+        flags.append("이름을 읽지 못한 행이 있습니다")
+    if len(set(headers)) < len(headers) or not all(headers):
+        flags.append("열 머리글이 비었거나 겹칩니다. 어느 군인지 원본에서 확인하세요")
+    size = max((s.size for r in body for s in r), default=8)
+    notes = []
+    for r, text in list(zip(rows, plain))[last + 1:last + 13]:
+        if min(s.size for s in r) > size + 0.4 or CAPTION.match(text):
+            break
+        notes.append(text)
+    t = Table(no, name, caption, _join(notes)[:1500], headers, out_rows, _bbox(lines[:last + 1 + min(len(notes), 4)]), flags)
+    t.stub = stub_head
+    return t
+
+
+def _overlaps_any(s, cols) -> bool:
+    return any(_overlap(c[0], c[1], s.x0, s.x1) > 0 for c in cols)
+
+
+def _is_header(r: list[Seg], cols, xl) -> bool:
+    """값 열 위에 놓인 짧은 칸들이 있는 줄. 긴 문장(캡션 이어짐)은 아니다."""
+    if len(r) == 1 and len(r[0].text) > 45:
+        return False
+    if len(r) == 1 and r[0].x0 < xl - 5 and r[0].x1 > cols[0][1]:
+        return False
+    return any(s.mid >= xl - 5 for s in r)
+
+
+def _headers(hrows, cols, rules, xl) -> list[str]:
+    parts: list[list[str]] = [[] for _ in cols]
+    for r in hrows:
+        for s in r:
+            if s.x1 < xl - 2 and not _overlaps_any(s, cols):
+                continue
+            for i in _header_cols(s, cols, rules):
+                parts[i].append(s.text)
+    return [_join(p) for p in parts]
+
+
+def _bbox(lines) -> tuple:
+    ws = [w for ln in lines for w in ln]
+    return (min(w["x0"] for w in ws), min(w["top"] for w in ws), max(w["x1"] for w in ws), max(w["bottom"] for w in ws))
+
+
+# ---------------------------------------------------------------------------
+# 원본 대조: 그림으로 다시 읽기(OCR), 화면에 보여 줄 표 그림
+# ---------------------------------------------------------------------------
+def render(data: bytes, page: int, bbox: tuple, marks: list[tuple] = (), scale: float = 2.2, pad: float = 8):
+    """표 부분 그림(PIL). marks: [(bbox, 색)] 칸에 네모를 친다."""
+    import pypdfium2 as pdfium
+    from PIL import ImageDraw
+    im = pdfium.PdfDocument(data)[page - 1].render(scale=scale).to_pil().convert("RGB")
+    d = ImageDraw.Draw(im)
+    for (x0, t, x1, b), color in marks:
+        d.rectangle([(x0 - 2) * scale, (t - 1.5) * scale, (x1 + 2) * scale, (b + 1.5) * scale], outline=color, width=3)
+    x0, t, x1, b = bbox
+    return im.crop((max(0, int((x0 - pad) * scale)), max(0, int((t - pad) * scale)),
+                    min(im.width, int((x1 + pad) * scale)), min(im.height, int((b + pad) * scale))))
+
+
+def ocr_check(data: bytes, page: int, cells: list[Cell]) -> list[str]:
+    """PDF에 저장된 글자와 눈에 보이는 글자가 같은지 그림에서 다시 읽어 비교: 'same' | 'diff' | 'unread'."""
+    try:
+        import pypdfium2 as pdfium
+        import pytesseract
+        scale = 5.0
+        im = pdfium.PdfDocument(data)[page - 1].render(scale=scale).to_pil().convert("L")
+    except Exception:
+        return ["unread"] * len(cells)
+    from PIL import ImageOps
+    out = []
+    for c in cells:
+        x0, t, x1, b = c.bbox
+        crop = ImageOps.expand(im.crop((int((x0 - 2) * scale), int((t - 1.5) * scale), int((x1 + 2) * scale),
+                                        int((b + 1.5) * scale))), 20, 255)
+        try:
+            text = pytesseract.image_to_string(crop, config="--psm 7")
+        except Exception:
+            out.append("unread")
+            continue
+        out.append(_same_numbers(text, c))
+    return out
+
+
+def _same_numbers(text: str, c: Cell) -> str:
+    norm = lambda s: re.sub(r"[^\d.]", "", s.replace("·", ".").replace(",", ""))  # noqa: E731
+    t = re.sub(r"\s", "", text).replace("·", ".").replace(",", "").replace("O", "0").replace("l", "1")
+    a, b = norm(c.mean_text), norm(c.disp_text)
+    if not re.search(r"\d", t):
+        return "unread"
+    i = t.find(a)
+    return "same" if i >= 0 and t.find(b, i + len(a)) >= 0 else "diff"

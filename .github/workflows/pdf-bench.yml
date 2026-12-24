@@ -1,0 +1,19 @@
+# 표 읽기 엔진(pdf_tables.py)을 바꿀 때마다 PMC 공개 논문의 XML 표를 정답으로 채점한다.
+name: pdf-bench
+on:
+  push:
+    branches: [main]
+    paths: [pdf_tables.py, tools/bench_pdf_tables.py, .github/workflows/pdf-bench.yml]
+  workflow_dispatch:
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      matrix: {set: [dev]}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13", cache: pip}
+      - run: pip install -q -r requirements.txt
+      - run: python tools/bench_pdf_tables.py ${{ matrix.set }} ${{ matrix.set == 'dev' && 40 || 80 }}

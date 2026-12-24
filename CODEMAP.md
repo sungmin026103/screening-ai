@@ -141,6 +141,12 @@
 | 휴지통·백업 | projects.py | `delete_project`, `restore_project`, `purge_project`, `backup_project`, `restore_backup` | tests/test_prisma_export.py |
 | 내장 글꼴(OFL, 오프라인) | static/fonts/, styles.py | `CSS` | tests/test_prisma_export.py |
 
+## PDF 지표 추출 (2026-12)
+
+| 기능 | 파일 | 주요 함수 | 테스트 |
+|---|---|---|---|
+| 표에서 '평균 ± 오차' 칸 읽기(AI 없음), 원본 그림 대조(OCR) | pdf_tables.py | `find_tables`, `ocr_check`, `render` | tests/test_pdf_tables.py; 실제 논문 정확도 `tools/bench_pdf_tables.py` (GitHub Actions `pdf-bench`) |
+
 ## Windows 설치판
 
 | 기능 | 파일 | 주요 함수 | 테스트 |
