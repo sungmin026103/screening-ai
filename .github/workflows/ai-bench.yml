@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        model: ["qwen3:4b"]
+        set: [A, B, C]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -21,5 +21,5 @@ jobs:
       - run: curl -fsSL https://ollama.com/install.sh | sh >/dev/null 2>&1
       - name: Bench
         run: |
-          ollama pull ${{ matrix.model }} >/dev/null 2>&1
-          python tools/bench_ai_screening.py ${{ matrix.model }}
+          ollama pull qwen2.5:7b >/dev/null 2>&1
+          python tools/bench_ai_screening.py qwen2.5:7b ${{ matrix.set }}

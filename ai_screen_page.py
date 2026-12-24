@@ -12,8 +12,8 @@ from utils import dataframe_to_excel_bytes
 
 JOB, PULL = "ai_screen", "ai_pull"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-DEFAULT_MODEL = "qwen3:4b"          # tools/bench_ai_screening.py로 고름, Apache-2.0
-MODELS = {"qwen3:4b": "권장 · 2.5GB · 메모리 8GB 이상"}
+DEFAULT_MODEL = "qwen2.5:7b"        # tools/bench_ai_screening.py로 고름, Apache-2.0
+MODELS = {"qwen2.5:7b": "권장 · 4.7GB · 메모리 8GB 이상"}
 
 
 @st.cache_data(ttl=10, show_spinner=False)
@@ -93,7 +93,7 @@ def render(active: str, records, pico: dict, log_activity) -> None:
         return
     if not state or not state.get("decisions"):
         st.caption("PICO와 가까운 문헌부터 판정하고 10편마다 저장합니다. 중간에 멈춰도 이어서 할 수 있습니다. "
-                   "그래픽카드가 없는 PC에서는 한 편에 수십 초가 걸려, 수천 편이면 며칠이 될 수 있습니다.")
+                   "그래픽카드가 없는 PC에서는 한 편에 1분쯤 걸려, 1,000편이면 17시간쯤 됩니다.")
         return
     st.session_state["ai_screen"] = state
     _results(active, records, state)

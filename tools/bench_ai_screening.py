@@ -1,4 +1,4 @@
-"""AI O/X 판정을 실제 Ollama 모델로 재 본다: python tools/bench_ai_screening.py qwen2.5:7b [다른 모델 ...]
+"""AI O/X 판정을 실제 Ollama 모델로 재 본다: python tools/bench_ai_screening.py qwen2.5:7b [다른 모델 ...] [A B C]
 
 직접 지어낸 가상 초록이다. A(30편)·B(20편)는 프롬프트를 고칠 때 본 세트,
 C(16편)는 다른 주제의 확인용 세트다. C의 결과를 보고 프롬프트를 고쳤다면 새 확인용 세트를 만든다. 모델·프롬프트를 비교하는 용도이고, 실제 문헌에서의 성능을 뜻하지 않는다.
@@ -112,6 +112,7 @@ def bench(model: str, name: str) -> dict:
 
 
 if __name__ == "__main__":
-    for m in sys.argv[1:]:
-        for name in SETS:
+    names = [a for a in sys.argv[1:] if a in SETS] or list(SETS)
+    for m in [a for a in sys.argv[1:] if a not in SETS]:
+        for name in names:
             print("::notice::" + " / ".join(f"{k}: {v}" for k, v in bench(m, name).items()), flush=True)
