@@ -16,14 +16,18 @@ BrandingText "SR Studio ${VERSION}"
 
 !define MUI_ICON "${STAGE}\app\windows\srstudio.ico"
 !define MUI_UNICON "${STAGE}\app\windows\srstudio.ico"
-!define MUI_FINISHPAGE_RUN "${PYW}"
-!define MUI_FINISHPAGE_RUN_PARAMETERS '"${LAUNCH}"'
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_FUNCTION RunApp
 !define MUI_FINISHPAGE_RUN_TEXT "SR Studio 실행"
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Korean"
+
+Function RunApp
+  Exec '"${PYW}" "${LAUNCH}"'
+FunctionEnd
 
 !macro StopAndClear
   IfFileExists "${PYW}" 0 +2
