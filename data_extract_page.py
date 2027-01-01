@@ -37,6 +37,8 @@ def read_paper(data: bytes, name: str) -> dict:
     ev = {k: v.get("evidence", "") for k, v in info.get("fields", {}).items()}
     tables, warns = T.find_tables(data)
     text, _ = PA.extract_pdf_text(data)
+    if glyph := T.broken_pm(text)[0]:
+        text = text.replace(glyph, "±")
     body = PA._truncate_before_references(text)
     methods = PA._methods_section(body) or ""
     study = {"study": f.get("study", ""), "species": f.get("species", ""), "sex": f.get("sex", ""), "age_wk": D.age_weeks(f.get("age", "")),

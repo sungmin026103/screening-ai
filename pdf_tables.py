@@ -20,6 +20,27 @@ MEAN_PAREN = re.compile(r"means?\s*(?:values?\s*)?\(\s*(?:±\s*)?(?:S\.?D|S\.?E|
 MEAN_SIX = re.compile(r"means?\s*(?:values?\s*)?6\s*(?:S\.?\s?D|S\.?\s?E|standard)", re.I)
 
 
+GLYPH = r"(?:\(cid:\d+\)|[^\w\s.,;:()\[\]{}<>±∓+\-−–—=≈~≤≥/%&|*†‡§¶#$'\"’‘“”°·×•])"            # 글꼴이 깨져 알 수 없는 기호
+MEAN_GLYPH = re.compile(rf"means?\s*(?:values?\s*)?({GLYPH})\s*(?:S\.?\s?D|S\.?\s?E|standard)", re.I)
+
+
+def broken_pm(text: str) -> tuple[str, bool]:
+    """± 대신 저장된 깨진 기호 → (그 기호 또는 '', 짐작만 되는 경우?). 논문이 'mean ? SEM'이라고 같은 기호로 적었을 때만 ±로 본다."""
+    found = MEAN_GLYPH.search(text)
+    uses = re.findall(rf"\d\s*({GLYPH})\s*\d", text)
+    if found and uses.count(found.group(1)) >= 3:
+        return found.group(1), False
+    return "", "±" not in text and any(uses.count(g) >= 6 for g in set(uses))
+
+
+def _mend(page, glyph: str):
+    """깨진 기호를 ±로 바꾼다. U+F0B1은 Symbol 글꼴의 ±."""
+    for c in page.chars:
+        if c["text"] == "\uf0b1" or glyph and c["text"] == glyph:
+            c["text"] = "±"
+    return page
+
+
 DEBUG: list[str] = []            # 표를 버린 이유(벤치마크가 출력)
 
 
@@ -31,6 +52,7 @@ class Cell:
     mean_text: str
     disp_text: str
     bbox: tuple                 # (x0, top, x1, bottom) pt
+    two_lines: bool = False     # 평균과 ±오차가 위아래 두 줄
 
 
 @dataclass
@@ -106,6 +128,55 @@ def _lines(page) -> list[list[dict]]:
         if keep:
             out.append(keep)
     return sorted(out, key=lambda r: min(w["top"] for w in r))
+
+
+_ERR_ONLY = re.compile(rf"{PM}\s*({NUM})\s*%?({MARK})")
+_MEAN_ONLY = re.compile(rf"({NUM})\s*%?({MARK})\s*({PM})?")
+_NUM_ONLY = re.compile(rf"({NUM})\s*%?({MARK})")
+
+
+def _fold(lines: list[list[dict]]) -> list[list[dict]]:
+    """평균 아래 줄에 '± 오차'가 놓인 칸을 한 칸으로 합친다('12.3' / '± 0.4', '12.3 ±' / '0.4').
+    그 줄의 ± 칸이 모두 바로 위 숫자 하나씩과 짝지어질 때만. 하나라도 어긋나면 그대로 둔다(값을 내지 않는다)."""
+    out: list[list[dict]] = []
+    for ln in lines:
+        low = [s for s in _segments(ln, VALUE) if not s.values]
+        for back in (1, 2):                                      # 2: 행 이름이 두 줄의 가운데에 놓인 표
+            if len(out) < back:
+                break
+            up_line = out[-back]
+            ups = [(s, m) for s in _segments(up_line, VALUE) if not s.values and (m := _MEAN_ONLY.fullmatch(s.text))]
+            tail = any(m.group(3) for _s, m in ups)              # 윗줄이 '12.3 ±'로 끝나는 표
+            errs = [(s, m) for s in low if (m := (_NUM_ONLY if tail else _ERR_ONLY).fullmatch(s.text))]
+            if not errs or not ups:
+                continue
+            pairs, used = [], set()
+            for s, m in errs:
+                hit = [k for k, (u, um) in enumerate(ups) if _overlap(u.x0, u.x1, s.x0, s.x1) > 0 and bool(um.group(3)) == tail
+                       and 0 < s.top - u.top < 2.3 * u.size]
+                if len(hit) != 1 or hit[0] in used:
+                    pairs = []
+                    break
+                used.add(hit[0])
+                pairs.append((ups[hit[0]], (s, m)))
+            if not pairs or tail and len(pairs) != sum(bool(m.group(3)) for _s, m in ups):
+                continue
+            if back == 2:                                        # 가운데 줄은 이름만 있어야 한다
+                left = min(u.x0 for (u, _), _e in pairs)
+                if any(w["x1"] > left for w in out[-1]) or any(w["x0"] < left for w in up_line):
+                    continue
+                up_line += out.pop()
+            gone = {id(w) for (u, _), (s, _m) in pairs for w in u.words + s.words}
+            for (u, um), (s, m) in pairs:
+                marks = f"{um.group(2)}{m.group(2)}".strip()
+                up_line.append({**u.words[0], "text": f"{um.group(1).strip()} ± {m.group(1).strip()}" + (f" {marks}" if marks else ""),
+                                "x0": min(u.x0, s.x0), "x1": max(u.x1, s.x1), "top": u.top, "bottom": s.bottom, "two": True})
+            up_line[:] = sorted((w for w in up_line if id(w) not in gone), key=lambda w: w["x0"])
+            ln = [w for w in ln if id(w) not in gone]
+            break
+        if ln:
+            out.append(ln)
+    return out
 
 
 def _segments(line: list[dict], value_re) -> list[Seg]:
@@ -218,24 +289,32 @@ def find_tables(data: bytes, max_pages: int = 60) -> tuple[list[Table], list[str
     import pdfplumber
     tables, warns = [], []
     with pdfplumber.open(io.BytesIO(data)) as pdf:
+        glyph, unsure = broken_pm(" ".join((p.extract_text() or "") for p in pdf.pages[:max_pages]))
+        for p in pdf.pages[:max_pages]:
+            _mend(p, glyph)
+        if unsure:
+            warns.append("이 PDF는 숫자 사이의 기호 하나를 글자로 읽을 수 없습니다(±로 보이지만 확실하지 않음). 표는 직접 확인하세요.")
         texts = " ".join((p.extract_text() or "") for p in pdf.pages[:max_pages])
         six = bool(MEAN_SIX.search(texts)) and "±" not in texts
         below = _caption_side([p for p in pdf.pages[:max_pages] if "±" in (p.extract_text() or "")])
         for no, page in enumerate(pdf.pages[:max_pages], 1):
             sideways = sum(1 for c in page.chars if not c.get("upright", True))
             if sideways > 0.5 * max(len(page.chars), 1) and sideways > 200:
-                got = _sideways(data, no, six)
+                got = _sideways(data, no, six, glyph)
                 tables += got
                 if not got and CAPTION.search(page.extract_text() or "") is None and "elbaT" in re.sub(r"\s", "", page.extract_text() or ""):
                     warns.append(f"{no}쪽: 옆으로 누운 표를 읽지 못했습니다. 직접 확인하세요.")
                 continue
             tables += _page_tables(page, no, six, below)
+    if glyph:
+        for t in tables:
+            t.flags.append("이 PDF는 ± 기호의 글꼴이 깨져 있습니다. 숫자를 원본과 꼭 대조하세요")
     if len(texts.strip()) < 200:
         warns.append("글자가 없는(스캔) PDF라 표를 읽지 못합니다. 직접 입력하세요.")
     return tables, warns
 
 
-def _sideways(data: bytes, no: int, six: bool) -> list[Table]:
+def _sideways(data: bytes, no: int, six: bool, glyph: str = "") -> list[Table]:
     """옆으로 누운 쪽을 바로 세워 읽는다."""
     import pdfplumber
     from pypdf import PdfReader, PdfWriter
@@ -246,7 +325,7 @@ def _sideways(data: bytes, no: int, six: bool) -> list[Table]:
         buf = io.BytesIO()
         w.write(buf)
         with pdfplumber.open(io.BytesIO(buf.getvalue())) as pdf:
-            page = pdf.pages[0]
+            page = _mend(pdf.pages[0], glyph)
             chars = [c for c in page.chars if c.get("upright", True)]
             line = sorted(chars, key=lambda c: (round(c["top"]), c["x0"]))[:4000]
             if len(chars) < 0.5 * len(page.chars) or "Table" not in "".join(c["text"] for c in line).replace("TABLE", "Table"):
@@ -353,7 +432,7 @@ def _above(c: dict, caps, lines, rules, mid, width) -> list[list[dict]]:
 
 def _page_tables(page, no: int, six: bool, below: bool = False) -> list[Table]:
     """below=True: 제목이 표 아래에 있는 학술지."""
-    lines = _lines(page)
+    lines = _fold(_lines(page))
     if not lines:
         return []
     width, height = float(page.width), float(page.height)
@@ -391,7 +470,7 @@ def _caption_side(pages) -> bool:
     """논문 전체에서 표 제목이 표 아래에 놓이는가. 위아래 중 한쪽에만 값이 있는 제목으로 센다."""
     up = down = 0
     for page in pages:
-        lines = _lines(page)
+        lines = _fold(_lines(page))
         width, mid = float(page.width), float(page.width) / 2
         rules = [(e["x0"], e["x1"], e["top"]) for e in page.edges if e["orientation"] == "h" and e["x1"] - e["x0"] > 15]
         caps = _captions(lines, mid, 0)
@@ -498,7 +577,7 @@ def _build(lines, name, no, rules, six) -> Table | None:
         for s in vals:
             m = s.values[0]
             cells[_col_of(s, cols)] = Cell(s.text, to_float(m.group(1)), abs(to_float(m.group(2))), m.group(1).strip(),
-                                           m.group(2).strip(), (s.x0, s.top, s.x1, s.bottom))
+                                           m.group(2).strip(), (s.x0, s.top, s.x1, s.bottom), any(w.get("two") for w in s.words))
         out_rows.append(Row(section, label, cells, texts, cur_headers))
     # 마지막 행 이름이 다음 줄로 이어지는 경우는 notes에 섞일 수 있으므로 이름이 빈 행만 표시한다
     if any(not r.label for r in out_rows):
@@ -623,7 +702,7 @@ def ocr_check(data: bytes, page: int, cells: list[Cell], rotate: int = 0) -> lis
         crop = ImageOps.expand(im.crop((int((x0 - 2) * scale), int((t - 1.5) * scale), int((x1 + 2) * scale),
                                         int((b + 1.5) * scale))), 20, 255)
         try:
-            text = pytesseract.image_to_string(crop, config="--psm 7")
+            text = pytesseract.image_to_string(crop, config="--psm 6" if c.two_lines else "--psm 7")
         except Exception:
             out.append("unread")
             continue

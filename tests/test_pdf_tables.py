@@ -165,3 +165,73 @@ def test_median_row_inside_a_table_is_not_a_new_header():
     rows = [ROWS[0], ("Atria", ["0.07 (0.06–0.09)", "0.11 (0.10–0.12)", "0.10 (0.08–0.12)", "0.10 (0.09–0.11)"]), ROWS[1]]
     t = one(make(rows))
     assert [r.headers for r in t.rows] == [None, None] and t.rows[1].label == "Body weight"
+
+
+def stacked(rows, style="under", label="top"):
+    """평균과 ±오차가 위아래 두 줄인 표. style: under='12.3'/'± 0.4', tail='12.3 ±'/'0.4'. label: 이름이 놓인 줄."""
+    b = io.BytesIO()
+    c = canvas.Canvas(b, pagesize=A4)
+    c.setFont("Helvetica", 8)
+    c.drawString(60, 760, "Table 2. Muscle weight. Values are mean ± SEM.")
+    for x, h in zip(X, ("CON", "HU", "AX1", "AX2")):
+        c.drawCentredString(x, 744, h)
+    y = 728
+    for name, vals in rows:
+        c.drawString(60, y - (5 if label == "middle" else 0), name)
+        for x, v in zip(X, vals):
+            m, d = v.split(" ± ")
+            c.drawCentredString(x, y, m + (" ±" if style == "tail" else ""))
+            c.drawCentredString(x, y - 10, d if style == "tail" else "± " + d)
+        y -= 26
+    c.drawString(60, y - 10, "n = 8 rats per group.")
+    c.showPage()
+    c.save()
+    return b.getvalue()
+
+
+TWO = [("Soleus (mg)", ["45.0 ± 8.02", "53.6 ± 6.71", "40.1 ± 5.5", "50.2 ± 4.4"]), ("Plantaris (mg)", ["200 ± 10", "210 ± 11", "190 ± 9", "155 ± 8"]),
+       ("Body weight (g)", ["300 ± 12", "310 ± 13", "320 ± 14", "330 ± 15"])]
+
+
+@pytest.mark.parametrize("style", ["under", "tail"])
+@pytest.mark.parametrize("label", ["top", "middle"])
+def test_mean_and_error_on_two_lines(style, label):
+    t = one(stacked(TWO, style, label))
+    assert t.headers == ["CON", "HU", "AX1", "AX2"]
+    assert [(r.label, [c.raw for c in r.cells.values()]) for r in t.rows] == TWO
+    assert all(c.two_lines for r in t.rows for c in r.cells.values())
+    if label == "top" and style == "under":
+        pytest.importorskip("pytesseract")
+        assert "diff" not in T.ocr_check(stacked(TWO), 1, list(t.rows[0].cells.values()))
+
+
+def test_two_lines_that_do_not_pair_give_no_numbers():
+    """오차 줄의 칸이 위 숫자와 짝이 안 맞으면 추측하지 않는다."""
+    w = lambda text, x, top: {"text": text, "x0": x, "x1": x + 20, "top": top, "bottom": top + 8, "size": 8}  # noqa: E731
+    lines = [[w("12.3", 100, 10), w("14.1", 200, 10)], [w("±0.4", 100, 20), w("±0.5", 300, 20)]]
+    assert T._fold([list(x) for x in lines]) == lines
+
+
+def test_broken_plus_minus_glyph():
+    txt = "Values are mean (cid:6) SEM. 12.3 (cid:6) 0.4 14.1 (cid:6) 0.5 9.9 (cid:6) 0.2"
+    assert T.broken_pm(txt) == ("(cid:6)", False)
+    assert T.broken_pm(txt.replace("mean (cid:6) SEM", "ages")) == ("", False)            # 근거가 없으면 ±라고 하지 않는다
+    assert T.broken_pm("12 (cid:2) 14 " * 6) == ("", True)
+    assert T.broken_pm("Values are mean ± SEM 12.3 ± 0.4 " * 5) == ("", False)
+
+
+def test_table_with_broken_glyph_is_read_and_flagged(monkeypatch):
+    """글꼴이 깨진 PDF 흉내: 모든 ±가 (cid:6)으로 나온다."""
+    import pdfplumber
+    real = pdfplumber.page.Page.chars.fget
+
+    def chars(self):
+        got = real(self)
+        if not getattr(self, "_broken", False):
+            self._broken = True
+            for c in got:
+                c["text"] = "(cid:6)" if c["text"] == "±" else c["text"]
+        return got
+    monkeypatch.setattr(pdfplumber.page.Page, "chars", property(chars))
+    t = one(make(ROWS))
+    assert [c.raw for c in t.rows[0].cells.values()] == ROWS[0][1] and any("깨져" in f for f in t.flags)
