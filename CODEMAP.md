@@ -45,7 +45,7 @@
 | AI 스크리닝: 결과·성능 figure | app.py, screening.py | `ScreeningResult`, `_screening_performance_figure_bytes` (app.py) | selftest_v36.py |
 | AI 스크리닝 성능 figure (독립 스크립트) | AI_screening_figures.py | `load_result`, `cv_data`, `cv_predictions`, `main` | - |
 | PDF 분석 (필드 자동 추출) | pdf_analyzer.py | `analyze_pdf_bytes`, `extract_pdf_text`, `_methods_section`, `_page_text_columns`, `extraction_to_dataframe` | tests/app/test_pdf_analyzer.py |
-| 추출 엑셀(outcome 시트) 읽기 | extraction.py | `read_extraction_workbook`, `read_outcome_sheet`, `outcome_name` | - |
+| 추출 엑셀(outcome 시트) 읽기 | extraction.py | `read_extraction_workbook`, `read_outcome_sheet`, `outcome_name`, `split_by_measure` | tests/app/test_split_measures.py |
 | Figure 값 추출 (막대/점 자동 디지타이징) | figure_digitizer.py (UI) → figure_auto.py (엔진) | `analyze`, `find_panels`, `calibrate`, `calibrate_manual`, `to_rows`; UI `render_figure_digitizer` | selftest_v36.py (`check_figure_auto`) |
 | 그래프 읽기 정확도 재기 | tools/bench_figure_auto.py (값을 아는 지어낸 그림), tools/bench_figure_pdf.py (실제 논문 그림을 읽어 눈으로 확인, Actions `figure-bench`) | `score`, `main` | tests/test_figure_auto.py |
 | PDF에서 그림·그래프 칸 찾기 | figure_pdf.py | `find_figures`, `image`, `panels` | tests/test_figure_auto.py |

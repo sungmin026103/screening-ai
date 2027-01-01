@@ -219,6 +219,33 @@ def flip_direction(data: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
+def _split_measures(datasets: list[dict]) -> list[dict]:
+    """한 시트에 세부 지표가 여러 개면 몇 개인지 알리고, 따로 분석할지 고르게 한다(조직 열이 있으면 기본으로 나눈다)."""
+    mixed = [d for d in datasets if d["kind"] == "raw" and extraction.measure_count(d["data"]) > 1]
+    if not mixed:
+        return datasets
+    st.info("한 시트에 서로 다른 지표가 들어 있습니다: " + ", ".join(f"{d['outcome']} ({extraction.measure_count(d['data'])}가지)" for d in mixed)
+            + ". 끄면 시트마다 하나로 합쳐 분석합니다(같은 영역의 지표일 때만).")
+    if not st.toggle("시트 안의 지표(Outcome 열)를 따로 분석", value=any("Matrix" in d["data"].columns for d in mixed), key="meta_split"):
+        return datasets
+    out, seen, few = [], set(), []
+    for d in datasets:
+        parts = extraction.split_by_measure(d["data"]) if any(d is m for m in mixed) else [(d["outcome"], d.get("data"))]
+        for name, g in parts:
+            if d["kind"] == "raw" and g["Study"].nunique() < 2:
+                few.append(name)
+                continue
+            base, i = name, 2
+            while name in seen:
+                name, i = f"{base} ({i})", i + 1
+            seen.add(name)
+            new = d if g is d.get("data") else {**d, "outcome": name, "data": g}
+            out.append(new if new is d else {**new, "key": _ds_key(new)})
+    if few:
+        st.caption(f"연구가 1편뿐이라 뺀 지표 {len(few)}개: " + ", ".join(few))
+    return out
+
+
 @st.cache_data(show_spinner=False)
 def _diagnose(key: str, data: pd.DataFrame) -> dict:
     return MM.diagnose(data)
@@ -822,6 +849,10 @@ def render(active, log_activity) -> None:
         st.warning(e)
     if not datasets:
         st.error("분석할 수 있는 outcome이 없습니다.")
+        return
+    datasets = _split_measures(datasets)
+    if not datasets:
+        st.error("지표별로 나누면 연구가 2편 이상인 지표가 없습니다.")
         return
     st.caption(f"파일 {len(ups)}개 · outcome {len(datasets)}개")
     with st.spinner("분석하는 중..."):

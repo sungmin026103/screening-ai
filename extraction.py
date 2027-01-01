@@ -100,7 +100,7 @@ def read_outcome_sheet(df: pd.DataFrame, outcome: str, sheet: str) -> tuple[pd.D
     n_in_vitro = int(in_vitro.sum())
     d = d[~in_vitro].copy()
 
-    key = [c for c in ["Study", "Outcome_domain", "Outcome", "Intervention", "dose", "Unit"] + NUMERIC_REQ + extra
+    key = [c for c in ["Study", "Outcome_domain", "Outcome", "Matrix", "Compound", "Dose", "Intervention", "dose", "Unit"] + NUMERIC_REQ + extra
            if c in d.columns]
     before = len(d)
     d = d.drop_duplicates(subset=key, keep="first").copy()
@@ -169,3 +169,28 @@ def split_by_domain(d: pd.DataFrame):
         return None
     d = d.assign(Outcome_domain=dom)
     return [(k, g) for k, g in d[dom.notna()].groupby("Outcome_domain", sort=False)]
+
+
+CIRCULATING = {"serum", "plasma", "blood"}
+
+
+def measure_count(d: pd.DataFrame) -> int:
+    """한 시트에 섞인 세부 지표(원래 Outcome 열) 수."""
+    return int(d["Measure"].astype(str).str.lower().nunique()) if "Measure" in d.columns else 0
+
+
+def split_by_measure(d: pd.DataFrame) -> list[tuple[str, pd.DataFrame]]:
+    """세부 지표별로 나눈다. Matrix(조직) 열이 있으면 지표 × 조직(혈청·혈장·혈액은 Circulating)."""
+    name = d["Measure"].map(lambda v: _clean_text(v) if pd.notna(v) else None)
+    if "Matrix" in d.columns:
+        raw = d["Matrix"].map(lambda v: _clean_text(v).lower() if pd.notna(v) else "")
+        tissue = raw.map(lambda v: "Circulating" if v in CIRCULATING else v.title())
+        # 'Hepatic_TC'(간)와 'TC'(간)는 같은 지표: 조직이 따로 있으므로 접두어는 뗀다
+        name = name.str.replace(r"(?i)^(hepatic|renal|liver|kidney|serum|plasma)[_ ]+", "", regex=True)
+    canon: dict = {}
+    for v in name.dropna():
+        canon.setdefault(v.lower(), v[0].upper() + v[1:])
+    name = name.map(lambda v: canon[v.lower()] if v else None)
+    if "Matrix" in d.columns:
+        name = name + tissue.map(lambda t: f" [{t}]" if t else "")
+    return [(k, g.assign(Outcome=k).reset_index(drop=True)) for k, g in d.groupby(name, sort=False)]
