@@ -53,7 +53,7 @@ def main(which: str, n: int, out: Path) -> None:
         c["그림"] += len(figs)
         for f in figs:
             whole = FP.image(pdf, f)
-            boxes, cut = FA.find_panels(whole), False
+            boxes, cut, before = FA.find_panels(whole), False, c["bar·축 됨"]
             for k, png in enumerate(FA.crop_bytes(whole, b) for b in boxes):
                 c["그래프 칸"] += 1
                 try:
@@ -70,6 +70,7 @@ def main(which: str, n: int, out: Path) -> None:
                     c["막대"] += len(r.items)
                     c["막대 확실"] += sum(i.sure for i in r.items)
                     tiles.append((f"{pmc} F{f.name}.{k + 1} sure {sum(i.sure for i in r.items)}/{len(r.items)}", r.overlay))
+            print(pmc, f"F{f.name}", "칸", len(boxes), "읽은 막대그래프", c["bar·축 됨"] - before)
             if cut:
                 clipped.append((f"{pmc} F{f.name} p{f.page} {[round(v) for v in f.bbox]}", FA.panels_overlay(whole, boxes)))
     print(dict(c))

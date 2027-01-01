@@ -118,7 +118,7 @@ def test_broken_edge_column_of_the_axis_does_not_shorten_the_graph():
     a = np.asarray(Image.open(io.BytesIO(png)).convert("L")).copy()
     x0, _, _, _ = FA.find_panels(png)[0]
     ax = FA._find_axis(a < 170, [])
-    a[(ax.top + ax.bottom) // 2:ax.bottom + 1, ax.x0 - 1] = 90
+    a[(ax.top + ax.bottom) // 2:ax.bottom + 1, ax.x0 - 5:ax.x0] = 90
     b = io.BytesIO()
     Image.fromarray(a).save(b, "PNG")
     assert FA.find_panels(b.getvalue())[0][1] == FA.find_panels(png)[0][1]
