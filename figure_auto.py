@@ -944,13 +944,19 @@ def find_panels(data: bytes) -> list[tuple[int, int, int, int]]:
                     best, at = end, y
             # x축이 왼쪽으로 더 이어지면 이 세로선은 y축이 아니라 막대 옆면이다
             if best >= max(30, 0.12 * W) and _runs_left(light, gr["x0"], at, at) <= max(26, 0.06 * best):
+                inner = g[gr["s"]:y_b, gr["x1"]:gr["x0"] + best]
+                if thr > 170 and (inner > 235).mean() < 0.3:
+                    continue                                  # 현미경 사진 등: 바탕이 비어 있지 않다
                 panels.append({"x": gr["x0"], "xr": gr["x0"] + best, "top": gr["s"], "bottom": y_b})
     # 막대 옆선 등 오검출 제거: 다른 패널 안에 있거나 같은 바닥을 나눠 쓰는 '축'은 버린다(왼쪽 것이 진짜)
     keep = []
     for p_ in sorted(panels, key=lambda p_: (p_["x"], p_["top"])):
         inside = any(q["x"] - 6 <= p_["x"] <= q["xr"] and (abs(p_["bottom"] - q["bottom"]) <= 10 or
                      q["top"] - 10 <= p_["top"] and p_["bottom"] <= q["bottom"] + 10) for q in keep)
-        if not inside:
+        twin = next((q for q in keep if abs(q["x"] - p_["x"]) <= 12 and abs(q["bottom"] - p_["bottom"]) <= 10), None)
+        if twin:                                              # 같은 축선의 다른 열: 번진 열은 짧게 끊길 수 있으니 긴 쪽을 쓴다
+            twin["top"], twin["xr"] = min(twin["top"], p_["top"]), max(twin["xr"], p_["xr"])
+        elif not inside:
             keep.append(p_)
     keep.sort(key=lambda p_: (p_["top"] // max(1, int(0.2 * H)), p_["x"]))
     boxes = []

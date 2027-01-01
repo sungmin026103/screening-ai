@@ -245,3 +245,9 @@ def test_long_sentences_do_not_hang():
         for rx in (T._MEAN_ONLY, T._ERR_ONLY, T._NUM_ONLY):
             rx.fullmatch(text)
     assert time.time() - t0 < 0.5
+
+
+def test_star_before_the_plus_minus():
+    """'6.80 * ± 3.36'처럼 유의 표시가 ± 앞에 놓인 표."""
+    t = one(make([("WBC", ["6.80 * ± 3.36", "8.46 ± 2.67", "8.86 ## ± 1.85", "11.1 ± 2.8"])]))
+    assert [(c.mean, c.disp) for c in t.rows[0].cells.values()] == [(6.8, 3.36), (8.46, 2.67), (8.86, 1.85), (11.1, 2.8)]

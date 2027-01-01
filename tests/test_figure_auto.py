@@ -111,6 +111,29 @@ def test_pale_or_detached_axis_is_not_replaced_by_a_bar_side(kw):
     assert [i.mean for i in r.items] == pytest.approx([12, 7.5, 18.2], abs=.25)
 
 
+def test_broken_edge_column_of_the_axis_does_not_shorten_the_graph():
+    """축선 왼쪽의 번진 열이 중간에서 끊겨도 그래프 위쪽을 자르지 않는다."""
+    from PIL import Image
+    png = bars(dpi=300)
+    a = np.asarray(Image.open(io.BytesIO(png)).convert("L")).copy()
+    x0, _, _, _ = FA.find_panels(png)[0]
+    ax = FA._find_axis(a < 170, [])
+    a[(ax.top + ax.bottom) // 2:ax.bottom + 1, ax.x0 - 1] = 90
+    b = io.BytesIO()
+    Image.fromarray(a).save(b, "PNG")
+    assert FA.find_panels(b.getvalue())[0][1] == FA.find_panels(png)[0][1]
+
+
+def test_photo_is_not_a_graph():
+    from PIL import Image
+    rng = np.random.default_rng(0)
+    a = np.clip(rng.normal(190, 25, (600, 800)), 0, 255).astype(np.uint8)
+    a[100:500, 200:203], a[497:500, 200:700] = 60 + 130, 190
+    b = io.BytesIO()
+    Image.fromarray(a).save(b, "PNG")
+    assert FA.find_panels(b.getvalue()) == []
+
+
 def chart_pdf(png: bytes, caption: str) -> bytes:
     pytest.importorskip("reportlab")
     from reportlab.lib.utils import ImageReader

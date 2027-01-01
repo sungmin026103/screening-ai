@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 NUM = r"[-−–]?\s?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.·]\d+)?|\.\d+)"
 PM = r"(?:±|\+\s?/\s?[-−–]|\+[-−–]|∓)"
 MARK = r"(?:\s*(?:[*#†‡§¶$&^@]+|[a-zA-Z]{1,3}(?:,[a-zA-Z])*|,))*"
-VALUE = re.compile(rf"({NUM})\s*{PM}\s*({NUM})\s*%?({MARK}(?:\s*[(\[][^()\[\]]{{1,40}}[)\]])?{MARK})")     # 뒤의 (범위)·(n=6)까지
+VALUE = re.compile(rf"({NUM})\s*(?:[*#†‡§]\s*){{0,4}}{PM}\s*({NUM})\s*%?({MARK}(?:\s*[(\[][^()\[\]]{{1,40}}[)\]])?{MARK})")     # 뒤의 (범위)·(n=6)까지
 PAREN = re.compile(rf"({NUM})\s*\(\s*({NUM})\s*\)({MARK})")
 SIX = re.compile(rf"({NUM}) 6 ({NUM})({MARK})")          # 옛 PDF: ± 글자가 6으로 저장된 경우
 CAPTION = re.compile(r"^(?:Supplementary\s+)?Table\s*(\d+|[IVX]+|S\d+)\b\s*[.:|]?", re.I)
