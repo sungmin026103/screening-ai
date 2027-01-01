@@ -62,6 +62,7 @@ def test_server_starts_and_stops(tmp_path, monkeypatch):
 def installed(tmp_path, monkeypatch):
     """설치 폴더 흉내(app, 버전 1.2)와 새 버전을 올리는 함수."""
     monkeypatch.setenv("SRSTUDIO_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("SRSTUDIO_NO_UPDATE", raising=False)
     monkeypatch.setenv("SRSTUDIO_UPDATE_URL", (tmp_path / "web").as_uri())
     (tmp_path / "home").mkdir()
     (tmp_path / "web").mkdir()
