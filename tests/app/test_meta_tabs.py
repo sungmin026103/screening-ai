@@ -136,3 +136,12 @@ def test_methods_tab_renders_full_draft(app):
                  "k = 28 (14 studies) for Muscle mass"):
         assert want in text, want
     assert "[registration number]" in text                  # 모르는 값은 빈칸
+
+
+def test_variability_section(app):
+    """③ 평균·변동성: 켜기 전에는 계산하지 않고, 켜면 네 탭과 수치표가 나온다."""
+    app.run()
+    assert not app.exception and "var_measure" not in app.session_state
+    app.toggle(key="var_on").set_value(True).run()
+    assert not app.exception
+    assert any({"lnRR", "lnVR", "lnCVR"} <= set(d.value["Measure"]) for d in app.dataframe if "Measure" in d.value)

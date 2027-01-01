@@ -154,6 +154,7 @@ class ForestOptions:
     fav_highlight: int | None = None     # favours 라벨 중 강조색(Intervention) 쪽: 0 = 왼쪽, 1 = 오른쪽
     strip: list | None = None            # mono: 하단 통계 칸 [(큰 글자, 작은 글자), …]
     model_label: str = ""                # mono: 'Pooled effect' 아래 회색 글자
+    side_note: str = ""                  # mono: 'Overall effect' 아래 한 줄(예: 대조군 대비 % 변화)
     side_test: tuple | None = None       # mono: 오른쪽 'Subgroup difference' (큰 p 글자, 검정 통계량)
 
 
@@ -425,7 +426,7 @@ def _render_mono(rows, pooled: Pooled | None, opts: ForestOptions):
     left_h = TOP + sum(hh.get(r[0], 1) for r in rows) * RH + .1
     left_h += (.4 + (.62 if show_pi else .3)) if pooled is not None else .3
     left_h += .33 + (2.0 if strip else .58 + .3) + .15
-    right_h = TOP - .25 + (2.375 if pooled is not None else 0) + (1.8 if opts.side_test else 0) + \
+    right_h = TOP - .25 + (2.375 + (.35 if opts.side_note else 0) if pooled is not None else 0) + (1.8 if opts.side_test else 0) + \
         (.3 + .56 * 6 if opts.legend_mode != "none" else 0) + .4
     H = max(left_h, right_h)
 
@@ -533,6 +534,9 @@ def _render_mono(rows, pooled: Pooled | None, opts: ForestOptions):
             T(X0, yl - 1.25, f"95% CI {_m(pooled.ci_lb)} to {_m(pooled.ci_ub)}", fontsize=16, color=C["ink"])
             if show_pi:
                 T(X0, yl - 1.635, f"95% PI {_m(pooled.pi_lb)} to {_m(pooled.pi_ub)}", fontsize=16, color=C["grey"])
+            if opts.side_note:
+                T(X0, yl - 2.02, opts.side_note, fontsize=14, color=C["ink"])
+                yl -= .35
             yl -= 2.375
         if opts.side_test:
             head(yl, "Subgroup difference")

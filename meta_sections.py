@@ -482,6 +482,8 @@ def _strip(res: dict, st: dict) -> list:
 
 def _model_label(res: dict) -> str:
     spec = res.get("method")
+    if res.get("measure"):
+        return "3-level CHE model"               # variability.py
     if spec is None or spec.model.startswith("ML3"):
         return "3-level RE model"
     return "Common-effect model" if spec.model == "FE" else "Random-effects model"
@@ -496,7 +498,7 @@ def _opts(res: dict, st: dict, **kw) -> F.ForestOptions:
                 subtitle=st.get("subtitle"), favours=tuple(st.get("favours") or F.default_favours(res["outcome"])),
                 footer_lines=footer, x_limits=st.get("x_limits"), rename=dict(st.get("study_names") or {}),
                 effect_label=res.get("effect_label", "SMD"), legend_mode=st.get("legend", LAYOUT_DEFAULTS["legend"]),
-                fav_highlight=st.get("fav_hi"))
+                fav_highlight=st.get("fav_hi"), side_note=st.get("side_note", ""))
     spec = res.get("method")
     if spec is not None and spec.model == "FE":
         if base["style"] != 3:                   # mono는 'Pooled effect' 아래에 모형 이름을 따로 적는다

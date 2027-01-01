@@ -34,6 +34,8 @@ FunctionEnd
     ExecWait '"${PYW}" "${LAUNCH}" --stop'
   ; 우리가 만든 하위 폴더만 지운다
   RMDir /r "$INSTDIR\app"
+  RMDir /r "$INSTDIR\app_new"
+  RMDir /r "$INSTDIR\app_old"
   RMDir /r "$INSTDIR\python"
   RMDir /r "$INSTDIR\tesseract"
 !macroend

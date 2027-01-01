@@ -70,7 +70,7 @@ def _study_index(study) -> tuple[np.ndarray, list[np.ndarray]]:
 
 
 def _marginal_v(vi, groups, s2, s3):
-    v = np.diag(vi + s2)
+    v = np.diag(vi + s2) if vi.ndim == 1 else vi + s2 * np.eye(len(vi))      # 2차원: 표집 공분산 행렬(CHE)
     for g in groups:
         v[np.ix_(g, g)] += s3
     return v
@@ -92,6 +92,7 @@ def _reml_nll(params, yi, vi, groups):
 
 
 def fit_three_level(yi, vi, study) -> ThreeLevelResult:
+    """vi: 표집분산 벡터, 또는 표집 공분산 행렬 V(rma.mv의 V 인자와 같음)."""
     yi = np.asarray(yi, dtype=float)
     vi = np.asarray(vi, dtype=float)
     _, groups = _study_index(study)
@@ -117,8 +118,13 @@ def fit_three_level(yi, vi, study) -> ThreeLevelResult:
     pval = float(2 * t_dist.sf(abs(mu / se), df))
     pi_half = crit * np.sqrt(se ** 2 + s2 + s3)
 
-    wi = 1 / vi
-    vtyp = (wi.sum() * (k - 1)) / (wi.sum() ** 2 - (wi ** 2).sum()) if k > 1 else np.nan
+    if vi.ndim == 1:
+        wi = 1 / vi
+        vtyp = (wi.sum() * (k - 1)) / (wi.sum() ** 2 - (wi ** 2).sum()) if k > 1 else np.nan
+    else:                                                        # (k − 1) / tr(P), 대각이면 위 식과 같다
+        w0 = np.linalg.inv(vi)
+        wx = w0 @ np.ones(k)
+        vtyp = (k - 1) / np.trace(w0 - np.outer(wx, wx) / wx.sum()) if k > 1 else np.nan
     i2 = 100 * (1 - vtyp / (vtyp + s2 + s3))
 
     res = ThreeLevelResult(

@@ -56,6 +56,8 @@ AI(Claude·Codex 등)가 이 저장소를 고칠 때 **매번 먼저 읽는 파�
 | 메타분석 방법·화면(헤드리스 앱) | `tests/app/` |
 | PDF 분석 | `tests/app/test_pdf_analyzer.py` |
 | 메타분석 탭·연구별 forest·메타회귀·방향 반전·domain 분리 | `tests/app/test_meta_tabs.py` |
+| lnRR·lnVR·lnCVR(R 기준값 `ref_variability.R`) | `tests/test_variability.py` |
+| Windows 실행기·자동 업데이트 | `tests/test_windows_launcher.py`, `windows/smoke.ps1` |
 | 검색식(PRESS 2015) | `tests/test_search_builder.py` |
 | Methods 초안 | `tests/test_methods_writer.py` |
 | AI O/X 판정 | `tests/test_ai_screening.py` (실제 모델 정확도: `tools/bench_ai_screening.py`, GitHub Actions `ai-bench`) |

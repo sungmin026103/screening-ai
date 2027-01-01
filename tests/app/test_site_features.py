@@ -108,3 +108,18 @@ def test_one_failed_item_does_not_block_the_zip():
         raise RuntimeError("x")
     data, failed = export_bundle.build([{"name": "a", "make": bad}, {"name": "b", "make": lambda: {"b.txt": b"1"}}])
     assert zipfile.ZipFile(io.BytesIO(data)).namelist() == ["b.txt"] and len(failed) == 1
+
+
+def test_installed_version_and_setup_notice(tmp_path, monkeypatch):
+    """PC 설치판에만 있는 VERSION.txt·update.json이 있을 때도 화면이 뜬다."""
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    root = Path(__file__).resolve().parents[2]
+    real_exists, real_read = Path.exists, Path.read_text
+    monkeypatch.setattr(Path, "exists", lambda self, **k: self == root / "VERSION.txt" or real_exists(self, **k))
+    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: "37.99" if self == root / "VERSION.txt" else real_read(self, *a, **k))
+    monkeypatch.setenv("SRSTUDIO_PROJECTS_DIR", str(tmp_path / "projects"))
+    (tmp_path / "update.json").write_text('{"new": "38.1"}')
+    at = AppTest.from_file(str(root / "app.py"), default_timeout=120).run()
+    assert not at.exception, at.exception
+    assert any("37.99" in c.value for c in at.caption) and any("38.1" in i.value for i in at.info)

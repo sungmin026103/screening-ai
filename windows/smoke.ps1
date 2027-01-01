@@ -7,6 +7,7 @@ $env:SRSTUDIO_HOME = "$env:RUNNER_TEMP\한글 사용자\SR Studio"      # 한글
 $env:SRSTUDIO_IDLE_SECONDS = "15"
 $state = "$env:SRSTUDIO_HOME\run.json"
 $lnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "SR Studio.lnk"
+$env:SRSTUDIO_NO_UPDATE = "1"                                        # 공개된 판이 아니라 방금 만든 판을 시험한다
 function Fail($m) {
     if (Test-Path "$env:SRSTUDIO_HOME\srstudio.log") { Get-Content "$env:SRSTUDIO_HOME\srstudio.log" -Tail 15 | ForEach-Object { Write-Host "::error::log: $_" } }
     Write-Host "::error::$m"; exit 1
@@ -44,6 +45,31 @@ Start-Process $lnk; WaitUp 90 | Out-Null
 Start-Process $setup "/S" -Wait
 if (Up $p) { Fail "업데이트 때 서버가 안 꺼짐" }
 Start-Process $lnk; WaitUp 90 | Out-Null
+
+# 2-1) 자동 업데이트: 새 버전을 받아 바뀌고, 켜지지 않는 버전은 되돌린다
+function Close2 { Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force; & "$inst\python\python.exe" "$inst\app\windows\launcher.py" --stop; Start-Sleep 2 }
+function Publish($ver, $break) {
+    $s = "$env:RUNNER_TEMP\up"; Remove-Item $s -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory "$s\x" -Force | Out-Null
+    Expand-Archive "$root\dist\app.zip" "$s\x"
+    Set-Content "$s\x\VERSION.txt" $ver
+    if ($break) { (Get-Content "$s\x\windows\launcher.py" -Raw) -replace 'def serve\(port: int\) -> None:', "def serve(port: int) -> None:`n    os._exit(3)" | Set-Content "$s\x\windows\launcher.py" }
+    [IO.Compression.ZipFile]::CreateFromDirectory("$s\x", "$s\app.zip")
+    $i = Get-Content "$root\dist\latest.json" -Raw | ConvertFrom-Json
+    $i.version = $ver; $i.sha256 = (Get-FileHash "$s\app.zip" -Algorithm SHA256).Hash.ToLower()
+    $i | ConvertTo-Json | Set-Content "$s\latest.json"
+}
+$env:SRSTUDIO_NO_UPDATE = ""
+$env:SRSTUDIO_UPDATE_URL = ([uri]"$env:RUNNER_TEMP\up").AbsoluteUri
+Close2; Publish "99.1" $false
+Start-Process $lnk; WaitUp 120 | Out-Null
+if ((Get-Content "$inst\app\VERSION.txt").Trim() -ne "99.1") { Fail "자동 업데이트가 안 됨" }
+Close2; Publish "99.2" $true
+Start-Process $lnk; WaitUp 180 | Out-Null
+if ((Get-Content "$inst\app\VERSION.txt").Trim() -ne "99.1") { Fail "켜지지 않는 버전에서 되돌아오지 않음" }
+if (-not (Test-Path "$env:SRSTUDIO_HOME\projects\keep\project.json")) { Fail "업데이트하면서 데이터가 지워짐" }
+Close2; $env:SRSTUDIO_NO_UPDATE = "1"
+Write-Host "::notice::자동 업데이트·되돌리기 확인"
 
 # 3) 설치된 Python·앱·OCR로 기존 테스트 실행(그림 기준 비교·저장소 규칙은 Linux CI 담당)
 $t = "$env:RUNNER_TEMP\t"; Copy-Item "$inst\app" $t -Recurse; Copy-Item "$root\tests" "$t\tests" -Recurse

@@ -22,6 +22,14 @@ git -C $root -c core.quotepath=off ls-files | Where-Object { $_ -notmatch $skip 
     Copy-Item -LiteralPath (Join-Path $root $_) $to
 }
 Set-Content "$stage\app\VERSION.txt" $Version
+# 자동 업데이트용: 코드만 담은 app.zip. ENV = Python·패키지·OCR 구성의 지문(달라지면 설치 파일로만 업데이트)
+$lines = (Get-Content "$root\requirements.txt" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^#' }) -join "`n"
+$bytes = [Text.Encoding]::UTF8.GetBytes("$PythonVersion`n$lines`nshell-1")
+$envId = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).Substring(0, 16).ToLower()
+Set-Content "$stage\app\ENV.txt" $envId
+[IO.Compression.ZipFile]::CreateFromDirectory("$stage\app", "$dist\app.zip")
+$sha = (Get-FileHash "$dist\app.zip" -Algorithm SHA256).Hash.ToLower()
+@{ version = $Version; env = $envId; sha256 = $sha } | ConvertTo-Json | Set-Content "$dist\latest.json"
 
 # 3) OCR(tesseract, Apache-2.0): 그래프 눈금·스캔 PDF 읽기
 $tess = "$env:ProgramFiles\Tesseract-OCR"

@@ -23,6 +23,7 @@ import meta_sections as M
 import rmeta
 import advanced
 import supplementary as SUP
+import variability as VB
 from metaanalysis import guess_columns
 from projects import save_project_state
 from styles import empty_state, hero
@@ -736,6 +737,64 @@ def _methods_tab(results, active):
                        width="stretch", key="mw_txt")
 
 
+@st.cache_data(show_spinner="lnRR · lnVR · lnCVR 계산 중...", max_entries=8)
+def _variability(key: str, _datasets: list):
+    return VB.analyze(_datasets)
+
+
+def _variability_section(datasets: list[dict]) -> None:
+    """③ 평균·변동성: ①의 선택과 상관없이 원자료에서 lnRR·lnVR·lnCVR을 따로 계산한다."""
+    st.subheader("③ 평균 · 변동성 (lnRR · lnVR · lnCVR)")
+    st.caption("SMD 대신 대조군 대비 비율로 봅니다. lnRR = 평균, lnVR = 표준편차, lnCVR = 변동계수의 로그 비이며 0이면 차이가 없습니다. "
+               "①에서 고른 방법과 부호 반전은 적용되지 않습니다(양수 = 처리군에서 증가).")
+    if not st.toggle("lnRR · lnVR · lnCVR 그림 만들기", key="var_on"):
+        return
+    res, notes = _variability("|".join(d["key"] for d in datasets), [(d["outcome"], d.get("data", pd.DataFrame())) for d in datasets])
+    if notes:
+        with st.expander(f"확인할 점 {len(notes)}개", expanded=not res):
+            for n in notes:
+                st.markdown(f"- {n}")
+    if not res:
+        st.info("독립 연구가 3편 이상이고 평균·SD·n이 있는 outcome이 없습니다.")
+        return
+    settings = {o: _settings(rs["lnRR"]) for o, rs in res.items()}
+    sig = hashlib.sha1(repr(([d["key"] for d in datasets], settings)).encode()).hexdigest()[:12]
+    cache = st.session_state.setdefault("_var_cache", {})
+
+    def show(name: str, draw):
+        k = f"{sig}_{name}"
+        if k not in cache:
+            fig = draw()
+            cache[k] = F.save_figure(fig, "png", 150)
+            plt.close(fig)
+        with st.container(border=True):
+            st.image(cache[k], width="stretch")
+
+    a, b, c, d_ = st.tabs(["통합 forest", "평균–변동성 그림", "Outcome별 forest", "수치표"])
+    with a:
+        show("integrated", lambda: VB.integrated_fig(res))
+    with b:
+        show("joint", lambda: VB.joint_fig(res))
+    with c:
+        o = st.selectbox("Outcome", list(res), key="var_outcome", label_visibility="collapsed")
+        c2, c3 = st.columns(2)
+        m = c2.segmented_control("지표", list(VB.MEASURES), default="lnRR", key="var_measure", label_visibility="collapsed") or "lnRR"
+        rows = c3.segmented_control("행", ["연구별", "효과별"], default="연구별", key="var_rows", label_visibility="collapsed") or "연구별"
+        show(f"{o}_{m}_{rows}", lambda: VB.forest(res[o][m], settings[o], rows == "연구별"))
+    with d_:
+        st.dataframe(VB.table(res), hide_index=True, width="stretch")
+        st.caption("모형: 3수준 REML + CHE 공분산(같은 연구 안 상관 ρ = 0.5, 같은 대조군을 쓰는 쌍은 대조군 분산을 공분산으로). "
+                   "p와 CI는 모형 기반 t, p (CR2)는 cluster-robust입니다. CR2 df가 4보다 작으면 해석하지 마세요.")
+    if st.button("lnRR · lnVR · lnCVR 그림 한 번에 받기 (zip · PNG 600 dpi + PDF)", key="var_zip_b", width="stretch"):
+        bar = st.progress(0.0, text="만드는 중...")
+        st.session_state["var_zip"] = (sig, VB.build_zip(res, settings, progress=lambda f, t: bar.progress(min(f, 1.0), text=t)))
+        bar.empty()
+    done = st.session_state.get("var_zip")
+    if done and done[0] == sig:
+        st.download_button("⬇ variability_figures.zip", done[1], "variability_figures.zip", "application/zip", width="stretch",
+                           key="var_zip_dl", type="primary")
+
+
 def _keep_uploads(active, ups) -> None:
     """올린 파일을 프로젝트에 저장해 새로고침하거나 다시 열어도 남게 한다(app.activate_project가 되돌린다)."""
     files = [(f.name, f.type, f.getvalue()) for f in ups or []]
@@ -802,3 +861,4 @@ def render(active, log_activity) -> None:
         _table_s2_tab(results)
     with t7:
         _methods_tab(results, active)
+    _variability_section(datasets)

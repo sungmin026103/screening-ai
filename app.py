@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 import html
 import io
+import json
+import os
 import zipfile
 
 import matplotlib.pyplot as plt
@@ -160,13 +162,27 @@ PROJECT_SCOPED_STATE_KEYS = [
 PROJECT_WIDGET_PREFIXES = ("sb_", "mw_", "ais_", "pr_", "ex_", "dx_", "meta_upload")
 
 
+def version_note() -> None:
+    """PC 설치판의 버전과, 스스로 받을 수 없는 새 버전 안내(windows/launcher.py가 update.json을 남긴다)."""
+    vf = Path(__file__).parent / "VERSION.txt"                  # 설치판에만 있다(windows/build.ps1)
+    if not vf.exists():
+        return
+    st.caption(f"버전 {vf.read_text(encoding='utf-8-sig').strip()}")
+    try:
+        new = json.loads((Path(os.environ["SRSTUDIO_PROJECTS_DIR"]).parent / "update.json").read_text(encoding="utf-8")).get("new")
+    except (OSError, ValueError, KeyError):
+        return
+    if new:
+        st.info(f"새 버전 {new}은 설치 파일로 받아야 합니다. [받기](https://github.com/sungmin026103/screening-ai/releases/download/windows/SR-Studio-Setup.exe)")
+
+
 def reset_project_session() -> None:
     """프로젝트 간 결과가 섞이지 않도록 프로젝트 종속 세션 상태를 초기화한다."""
     for key in PROJECT_SCOPED_STATE_KEYS:
         st.session_state.pop(key, None)
     for key in ("gate_rules_edit", "gate_mode_sel", "gate_preset", "_auto_gate_cache", "fig_settings", "_v36_figcache", "_v36_adv", "supp_tables", "supp_xlsx",
                 "supp_docx", "wb_zip", "wb_adv", "_meta_logged", "_bundle_meta", "_bundle_methods", "_bundle_zip",
-                "_s2_docx", "_s2_key", "_meta_files_sig", "_backup"):
+                "_s2_docx", "_s2_key", "_meta_files_sig", "_backup", "_var_cache", "var_zip"):
         st.session_state.pop(key, None)
     for prefix in PROJECT_WIDGET_PREFIXES:
         keepalive.forget(prefix)
@@ -472,6 +488,7 @@ if not st.session_state.active_project:
                         st.error(str(exc))
 
     st.markdown('<div class="hub-note">SR Studio · 프로젝트 작업 내용은 자동 저장됩니다.</div>', unsafe_allow_html=True)
+    version_note()
     st.stop()
 
 if st.session_state.active_project:
@@ -525,6 +542,8 @@ with st.sidebar:
                     st.error(str(exc))
     if not can_restore_backup():                    # PC 설치판이 아니면(웹 배포) 서버 저장 파일이 사라질 수 있다
         st.caption("웹에서 쓰는 경우 재배포하면 저장 내용이 초기화될 수 있습니다. 프로젝트 관리에서 백업하세요.")
+
+    version_note()
 
 active = st.session_state.active_project
 if st.session_state.get("_seen_view") != (active, st.session_state.nav):      # 화면을 바꾸면 맨 위에서 시작
