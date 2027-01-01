@@ -235,3 +235,13 @@ def test_table_with_broken_glyph_is_read_and_flagged(monkeypatch):
     monkeypatch.setattr(pdfplumber.page.Page, "chars", property(chars))
     t = one(make(ROWS))
     assert [c.raw for c in t.rows[0].cells.values()] == ROWS[0][1] and any("깨져" in f for f in t.flags)
+
+
+def test_long_sentences_do_not_hang():
+    """두 줄 합치기의 정규식이 긴 문장에서 몇 분씩 멈추던 버그(37.29)."""
+    import time
+    t0 = time.time()
+    for text in ("12 " + "abcdefghij" * 20 + " -", "± 12 " + "ab," * 60 + "-", "12.3 " + "*# a" * 60):
+        for rx in (T._MEAN_ONLY, T._ERR_ONLY, T._NUM_ONLY):
+            rx.fullmatch(text)
+    assert time.time() - t0 < 0.5

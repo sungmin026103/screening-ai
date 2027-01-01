@@ -36,7 +36,8 @@ def draw(rng) -> tuple[bytes, dict]:
     spec = {"look": look, "both": bool(rng.random() < .35), "hatch": bool(rng.random() < .15), "stars": bool(rng.random() < .4),
             "dots": bool(rng.random() < .2), "bracket": bool(rng.random() < .25), "box": bool(rng.random() < .25), "touch": bool(rng.random() < .25),
             "grid": bool(rng.random() < .1), "dpi": int(rng.choice([75, 110, 150, 220, 300])),
-            "font": str(rng.choice(["DejaVu Sans", "Liberation Sans", "Liberation Serif"])), "bold": bool(rng.random() < .5), "jpg": bool(rng.random() < .35),
+            "font": str(rng.choice(["DejaVu Sans", "Liberation Sans", "Liberation Serif"])), "bold": bool(rng.random() < .5),
+            "axis": str(rng.choice(["black", "black", "black", "#868686", "#bfbfbf"])), "offset": bool(rng.random() < .15), "jpg": bool(rng.random() < .35),
             "lw": float(rng.choice([0.8, 1.2, 1.8])), "cap": float(rng.choice([2.5, 4, 6]))}
     fig, ax = plt.subplots(figsize=(rng.uniform(2.6, 4.2), rng.uniform(2.4, 3.2)))
     w = 1.0 if spec["touch"] else rng.uniform(.45, .8)
@@ -67,6 +68,11 @@ def draw(rng) -> tuple[bytes, dict]:
         ax.set_axisbelow(True)
     if not spec["box"]:
         ax.spines[["top", "right"]].set_visible(False)
+    for sp in ax.spines.values():
+        sp.set_color(spec["axis"])
+    ax.tick_params(color=spec["axis"])
+    if spec["offset"] and not spec["box"]:
+        ax.spines["left"].set_position(("outward", 4))
     for t in ax.get_yticklabels():
         t.set(fontfamily=spec["font"], fontweight="bold" if spec["bold"] else "normal")
     fig.tight_layout()

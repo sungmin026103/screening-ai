@@ -103,8 +103,19 @@ def find_figures(data: bytes, max_pages: int = 60) -> list[Fig]:
     return figs
 
 
+def _grow(data: bytes, f: Fig) -> tuple:
+    """그림 윗변에 이미 잉크가 걸쳐 있으면(영역이 덜 잡힘) 빈 띠(6pt)가 나올 때까지 위로 넓힌다."""
+    import numpy as np
+    x0, t, x1, b = f.bbox
+    g = np.asarray(T.render(data, f.page, (x0, 0, x1, b), scale=2, pad=0).convert("L")) < 200
+    ink, y = g.any(1), int(t * 2)
+    while y > 0 and ink[max(0, y - 1):y + 12].any():
+        y -= 1
+    return (x0, min(t, y / 2), x1, b)
+
+
 def image(data: bytes, f: Fig, dpi: int = DPI) -> bytes:
-    im = T.render(data, f.page, f.bbox, scale=dpi / 72, pad=0)
+    im = T.render(data, f.page, _grow(data, f), scale=dpi / 72, pad=0)
     buf = io.BytesIO()
     im.save(buf, "PNG")
     return buf.getvalue()

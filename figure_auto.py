@@ -128,6 +128,40 @@ def _group(idx, gap=1):
 # ---------------------------------------------------------------------------
 # 1. 축
 # ---------------------------------------------------------------------------
+def _xline(row: np.ndarray, aw: int, slack: float) -> int:
+    """y축 왼쪽 끝에서 시작하는 행에서 x축 선이 끝나는 곳(없으면 0). x축이 y축과 조금 떨어져 시작하는 그림도 받는다."""
+    rr = _runs(row)
+    if not rr or rr[0][0] > aw + 4:
+        return 0
+    if rr[0][1] > aw + 4 or len(rr) == 1:
+        return rr[0][1]
+    nxt = next((r for r in rr[1:] if r[1] - r[0] > 2 * slack), None)
+    return nxt[1] if nxt and nxt[0] - aw <= slack else rr[0][1]
+
+
+def _runs_left(dark: np.ndarray, x0: int, y0: int, y1: int) -> int:
+    """y0~y1행의 가로선이 x0에서 왼쪽으로 얼마나 더 이어지는가. 길면 x0은 y축이 아니라 막대 옆면이다."""
+    best = 0
+    for y in range(max(0, y0), min(dark.shape[0], y1 + 1)):
+        seg = dark[y, :x0][::-1]
+        best = max(best, int(np.argmin(seg)) if len(seg) and not seg.all() else len(seg))
+    return best
+
+
+def _axis_of(gray: np.ndarray, msgs: list) -> Axis | None:
+    """진한 선에서 먼저 찾고, 그것이 막대 옆면이거나 눈금이 없으면 옅은 회색 축까지 찾는다."""
+    first = None
+    for thr in (170, 215):
+        m: list = []
+        ax = _find_axis(gray < thr, m)
+        if ax is not None and len(ax.ticks) >= 2 and _runs_left(gray < 215, ax.x0, ax.base, ax.base_bottom) <= max(26, 0.05 * gray.shape[1]):
+            msgs += m
+            return ax
+        first = first or (ax, m)
+    msgs += first[1]
+    return first[0]
+
+
 def _find_axis(dark: np.ndarray, msgs: list) -> Axis | None:
     H, W = dark.shape
     col_best = [_longest_run(dark[:, x]) for x in range(W)]
@@ -149,9 +183,9 @@ def _find_axis(dark: np.ndarray, msgs: list) -> Axis | None:
     # x축: y축 아래 끝 근처에서 오른쪽으로 길게 이어지는 가로선
     rows = []
     for y in range(max(0, bottom - 25), min(H, bottom + 6)):
-        rr = _runs(dark[y, x0:])
-        if rr and rr[0][0] <= (x1 - x0) + 4 and rr[0][1] - rr[0][0] + 1 >= 0.25 * (W - x1):
-            rows.append((y, x0 + rr[0][1]))
+        end = _xline(dark[y, x0:], x1 - x0, 0.03 * W)
+        if end >= 0.25 * (W - x1):
+            rows.append((y, x0 + end))
     if rows:
         gy = _group([r[0] for r in rows])[-1]
         base, base_bottom = gy[0], gy[-1]
@@ -886,43 +920,39 @@ def find_panels(data: bytes) -> list[tuple[int, int, int, int]]:
     im = Image.open(io.BytesIO(data)).convert("L")
     g = np.asarray(im).astype(np.int16)
     H, W = g.shape
-    line = g < 170
-    axes = []
     min_v = max(25, int(0.12 * H))
-    for x in range(W):
-        for s_, e_ in _runs(line[:, x]):
-            if e_ - s_ + 1 >= min_v:
-                axes.append((x, s_, e_))
-    # 가까운 열(같은 축선의 두께)끼리 묶기
-    axes.sort()
-    groups = []
-    for x, s_, e_ in axes:
-        for gr in groups:
-            if x - gr["x1"] <= 2 and abs(s_ - gr["s"]) <= 6 and abs(e_ - gr["e"]) <= 6:
-                gr["x1"] = x
-                break
-        else:
-            groups.append({"x0": x, "x1": x, "s": s_, "e": e_})
+    light = g < 215
     panels = []
-    for gr in groups:
-        if gr["x1"] - gr["x0"] > max(12, 0.03 * W):
-            continue
-        y_b = gr["e"]
-        best = 0
-        for y in range(max(0, y_b - 8), min(H, y_b + 4)):
-            rr = _runs(line[y, gr["x0"]:])
-            if rr and rr[0][0] <= (gr["x1"] - gr["x0"]) + 4:
-                best = max(best, rr[0][1] - rr[0][0] + 1)
-        if best >= max(30, 0.12 * W):
-            panels.append({"x": gr["x0"], "xr": gr["x0"] + best, "top": gr["s"], "bottom": y_b})
-    # 막대 옆선 등 오검출 제거: 다른 패널 영역 안에 들어간 '축'은 버린다
-    panels.sort(key=lambda p_: (p_["top"] // max(1, int(0.2 * H)), p_["x"]))
+    for thr in (170, 215):                                    # 옅은 회색 축까지
+        line = g < thr
+        axes = [(x, s_, e_) for x in range(W) for s_, e_ in _runs(line[:, x]) if e_ - s_ + 1 >= min_v]
+        groups = []                                           # 가까운 열(같은 축선의 두께)끼리 묶기
+        for x, s_, e_ in axes:
+            for gr in groups:
+                if x - gr["x1"] <= 2 and abs(s_ - gr["s"]) <= 6 and abs(e_ - gr["e"]) <= 6:
+                    gr["x1"] = x
+                    break
+            else:
+                groups.append({"x0": x, "x1": x, "s": s_, "e": e_})
+        for gr in groups:
+            if gr["x1"] - gr["x0"] > max(12, 0.03 * W):
+                continue
+            y_b, best, at = gr["e"], 0, gr["e"]
+            for y in range(max(0, y_b - 8), min(H, y_b + 4)):
+                end = _xline(line[y, gr["x0"]:], gr["x1"] - gr["x0"], 0.02 * W) + 1
+                if end > best:
+                    best, at = end, y
+            # x축이 왼쪽으로 더 이어지면 이 세로선은 y축이 아니라 막대 옆면이다
+            if best >= max(30, 0.12 * W) and _runs_left(light, gr["x0"], at, at) <= max(26, 0.06 * best):
+                panels.append({"x": gr["x0"], "xr": gr["x0"] + best, "top": gr["s"], "bottom": y_b})
+    # 막대 옆선 등 오검출 제거: 다른 패널 안에 있거나 같은 바닥을 나눠 쓰는 '축'은 버린다(왼쪽 것이 진짜)
     keep = []
-    for p_ in panels:
-        inside = any(q["x"] < p_["x"] <= q["xr"] and q["top"] - 10 <= p_["top"] and p_["bottom"] <= q["bottom"] + 10
-                     for q in keep)
+    for p_ in sorted(panels, key=lambda p_: (p_["x"], p_["top"])):
+        inside = any(q["x"] - 6 <= p_["x"] <= q["xr"] and (abs(p_["bottom"] - q["bottom"]) <= 10 or
+                     q["top"] - 10 <= p_["top"] and p_["bottom"] <= q["bottom"] + 10) for q in keep)
         if not inside:
             keep.append(p_)
+    keep.sort(key=lambda p_: (p_["top"] // max(1, int(0.2 * H)), p_["x"]))
     boxes = []
     for p_ in keep:
         h_ = p_["bottom"] - p_["top"]
@@ -967,7 +997,7 @@ def analyze(data: bytes, manual_range: tuple | None = None) -> Result:
     im, rgb, gray, sat, up = _load(data)
     dark = gray < 120
     ink = (gray < 225) | (sat > 45)
-    ax = _find_axis(gray < 170, msgs)          # 축·눈금: 흐린 가는 선(작은 그림 확대)까지
+    ax = _axis_of(gray, msgs)
     if ax is None:
         return Result(False, None, [], msgs, size=im.size)
     ax.up = up

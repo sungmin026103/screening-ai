@@ -11,7 +11,7 @@ from tools.bench_figure_auto import plt, score
 ocr = pytest.mark.skipif(not FA.HAS_OCR, reason="tesseract 없음")
 
 
-def bars(means=(12, 7.5, 18.2), errs=(1.1, .8, 2.4), top=25, labels=("CON", "HU", "HU+AX"), dpi=150, box=False, w=.6, face="white", hatch=None, font="DejaVu Sans"):
+def bars(means=(12, 7.5, 18.2), errs=(1.1, .8, 2.4), top=25, labels=("CON", "HU", "HU+AX"), dpi=150, box=False, w=.6, face="white", hatch=None, font="DejaVu Sans", axis="black", offset=0):
     fig, ax = plt.subplots(figsize=(3.4, 2.8))
     k = len(means)
     ax.bar(range(k), means, w, color=face, edgecolor="black", yerr=[np.zeros(k), errs], capsize=4, hatch=hatch)
@@ -19,6 +19,11 @@ def bars(means=(12, 7.5, 18.2), errs=(1.1, .8, 2.4), top=25, labels=("CON", "HU"
     ax.set_xticks(range(k), labels)
     if not box:
         ax.spines[["top", "right"]].set_visible(False)
+    for sp in ax.spines.values():
+        sp.set_color(axis)
+    ax.tick_params(color=axis)
+    if offset:
+        ax.spines["left"].set_position(("outward", offset))
     for t in ax.get_yticklabels():
         t.set(fontfamily=font, fontweight="bold")
     fig.tight_layout()
@@ -95,6 +100,17 @@ def test_axis_at_the_bottom_edge_does_not_crash():
     FA.analyze(b.getvalue(), (0.0, 25.0, False))
 
 
+@ocr
+@pytest.mark.parametrize("kw", [{"axis": "#bfbfbf"}, {"axis": "#868686", "face": "black"}, {"offset": 5, "face": "black"}])
+def test_pale_or_detached_axis_is_not_replaced_by_a_bar_side(kw):
+    """실제 논문: 축이 옅은 회색이거나 x축과 떨어져 있으면 막대 옆면을 y축으로 잡아 그래프 위쪽이 잘렸다."""
+    png = bars(dpi=300, **kw)
+    boxes = FA.find_panels(png)
+    assert len(boxes) == 1 and boxes[0][1] < 60                     # 그래프 하나, 맨 위 눈금까지
+    r = FA.analyze(FA.crop_bytes(png, boxes[0]))
+    assert [i.mean for i in r.items] == pytest.approx([12, 7.5, 18.2], abs=.25)
+
+
 def chart_pdf(png: bytes, caption: str) -> bytes:
     pytest.importorskip("reportlab")
     from reportlab.lib.utils import ImageReader
@@ -116,3 +132,10 @@ def test_finds_figure_with_caption_in_pdf():
     assert [(f.name, f.page) for f in figs] == [("1", 1)] and "n = 8" in figs[0].caption and "Rats were" not in figs[0].caption
     x0, t, x1, b = figs[0].bbox
     assert x0 < 80 and x1 > 320 and t < 124 and 322 <= b < 345
+
+
+def test_region_grows_up_when_the_figure_is_cut():
+    data = chart_pdf(bars(), "Fig. 1. Soleus weight.")
+    f = FP.find_figures(data)[0]
+    half = FP.Fig(f.name, f.page, (f.bbox[0], 250, *f.bbox[2:]), f.caption)        # 영역이 그래프 중간부터 잡힌 경우
+    assert FP._grow(data, half)[1] < 150 and FP._grow(data, f)[1] == pytest.approx(f.bbox[1], abs=1)

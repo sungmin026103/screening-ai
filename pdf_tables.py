@@ -130,9 +130,11 @@ def _lines(page) -> list[list[dict]]:
     return sorted(out, key=lambda r: min(w["top"] for w in r))
 
 
-_ERR_ONLY = re.compile(rf"{PM}\s*({NUM})\s*%?({MARK})")
-_MEAN_ONLY = re.compile(rf"({NUM})\s*%?({MARK})\s*({PM})?")
-_NUM_ONLY = re.compile(rf"({NUM})\s*%?({MARK})")
+# 칸 전체와 맞춰 보는 정규식이라 MARK(중첩 반복)를 쓰면 긴 문장에서 시간이 폭발한다 → 반복이 겹치지 않는 표시만
+_MK = r"[*#†‡§¶$&^@+,\s]*(?:[a-zA-Z]{1,3}(?:,[a-zA-Z]){0,4})?[*#†‡§¶$&^@+,\s]*"
+_ERR_ONLY = re.compile(rf"{PM}\s*({NUM})%?({_MK})")
+_MEAN_ONLY = re.compile(rf"({NUM})%?({_MK})({PM})?")
+_NUM_ONLY = re.compile(rf"({NUM})%?({_MK})")
 
 
 def _fold(lines: list[list[dict]]) -> list[list[dict]]:
@@ -140,12 +142,12 @@ def _fold(lines: list[list[dict]]) -> list[list[dict]]:
     그 줄의 ± 칸이 모두 바로 위 숫자 하나씩과 짝지어질 때만. 하나라도 어긋나면 그대로 둔다(값을 내지 않는다)."""
     out: list[list[dict]] = []
     for ln in lines:
-        low = [s for s in _segments(ln, VALUE) if not s.values]
+        low = [s for s in _segments(ln, VALUE) if not s.values and len(s.text) < 40]
         for back in (1, 2):                                      # 2: 행 이름이 두 줄의 가운데에 놓인 표
             if len(out) < back:
                 break
             up_line = out[-back]
-            ups = [(s, m) for s in _segments(up_line, VALUE) if not s.values and (m := _MEAN_ONLY.fullmatch(s.text))]
+            ups = [(s, m) for s in _segments(up_line, VALUE) if not s.values and len(s.text) < 40 and (m := _MEAN_ONLY.fullmatch(s.text))]
             tail = any(m.group(3) for _s, m in ups)              # 윗줄이 '12.3 ±'로 끝나는 표
             errs = [(s, m) for s in low if (m := (_NUM_ONLY if tail else _ERR_ONLY).fullmatch(s.text))]
             if not errs or not ups:
