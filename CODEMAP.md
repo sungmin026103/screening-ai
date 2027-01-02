@@ -125,8 +125,10 @@
 
 | 기능 | 파일 | 주요 함수 | 테스트 |
 |---|---|---|---|
-| 검색식 만들기 + PRESS 2015 점검 (6개 DB, MeSH 조회) | search_builder.py | `build_query`, `press_check`, `numbered_lines`, `mesh_lookup`, `spelling_variants` | tests/test_search_builder.py |
-| 검색식 화면 (가능성 예측으로 보내기) | search_page.py | `render` | tests/test_search_builder.py |
+| 검색식 만들기 + PRESS 2015 점검 (7개 DB, 민감도 5개 버전, MeSH 조회, 바로 검색 주소) | search_builder.py | `build_query`, `VERSIONS`, `plan`, `from_state`, `db_link`, `press_check`, `mesh_lookup` | tests/test_search_builder.py |
+| 검색식 화면 3단계 (가능성 예측으로 보내기) | search_page.py | `render` | tests/test_search_builder.py |
+| 검색식 실제 확인 (PubMed·Europe PMC 건수, 없는 구, 기준 논문 재현율, 동의어) | search_live.py | `compare`, `recommend`, `history`, `entry_terms`, `resolve` | tests/test_search_builder.py |
+| 검색 전략 부록 Word (Table S1, PRISMA-S 16항목) | search_report.py | `to_docx` | tests/test_search_builder.py |
 | 메타분석 탭 7개 (Forest 효과별·연구별 · Subgroup · 메타회귀 · 민감도 · 출판 비뚤림 · Table S2 · Methods 초안) | meta_page.py | `_kind_tab`, `_subgroup_tab`, `_regression_tab`, `flip_direction` | tests/app/test_meta_tabs.py |
 | 연구별 forest · 범주형 조절변수 자동 탐지 | meta_sections.py | `forest_study_fig`, `candidate_group_columns` | tests/app/test_meta_tabs.py |
 | 메타회귀(수치형 조절변수 자동) · 용량-반응 · PET-PEESE · 유의/비유의 zip | advanced.py | `run_regressions`, `continuous_moderators`, `petpeese_fig`, `build_regression_zip` | tests/app/test_meta_tabs.py |

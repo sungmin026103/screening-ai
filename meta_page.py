@@ -673,7 +673,7 @@ def _methods_inputs_form(saved: dict):
                                   if d.registry in ("PROSPERO", "INPLASY", "OSF", "") else 0, key="mw_reg")
         d.registration_no = c2.text_input("등록 번호", d.registration_no, key="mw_regno",
                                           placeholder="CRD42025…")
-        dbs = list(dict.fromkeys(list(S.DBS) + ["Cochrane Library"]))
+        dbs = list(S.DBS)
         d.databases = st.multiselect("검색한 DB", dbs, [x for x in d.databases if x in dbs], key="mw_dbs")
         c1, c2 = st.columns(2)
         d.search_end = c1.text_input("최종 검색일", d.search_end, key="mw_end", placeholder="15 April 2025")
@@ -736,10 +736,9 @@ def _methods_tab(results, active):
     pico = st.session_state.get("pico") or (load_pico(active) if active else {})
     imp = st.session_state.get("import_stats") or (load_project_state(active, "import_stats", {}) if active else {})
     search = (load_project_state(active, "search_builder", {}) if active else {}) or {}
-    cs = [S.Concept(c.get("name") or "Concept", c.get("role", "P"), S.lines(c.get("headings", "")),
-                    S.lines(c.get("terms", "")), c.get("explode", True)) for c in search.get("concepts") or []]
+    cs, lim, exclude, version = S.from_state(search)
     if any(c.terms or c.headings for c in cs):
-        search = {**search, "queries": {"PubMed": S.build_query(cs, "PubMed")}}
+        search = {**search, "version": version, "queries": {"PubMed": S.build_query(cs, "PubMed", lim, exclude, version)}}
     groups, mods = [], []
     for r in results:
         groups += [g for g in M.candidate_group_columns(r) if g not in groups]

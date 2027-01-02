@@ -335,6 +335,11 @@ section[data-testid="stSidebar"] .stButton>button[kind="secondary"]:hover{backgr
 .meter{border-radius:0}.meter>span{border-radius:0;background:var(--gold)}
 .fig-frame{border-radius:2px;box-shadow:none}
 .kpi:hover{transform:none;box-shadow:none}
+/* 링크 버튼·펼침 버튼도 일반 버튼과 같은 모양 */
+.stLinkButton a,[data-testid="stPopover"] button{border-radius:2px !important;min-height:44px;border:1px solid var(--ink) !important;background:transparent !important;color:var(--ink) !important}
+.stLinkButton a[kind="primary"],.stLinkButton a[data-testid="stBaseLinkButton-primary"]{background:var(--ink) !important;color:var(--paper) !important}
+.stLinkButton a:hover,[data-testid="stPopover"] button:hover{border-color:var(--gold) !important;color:var(--gold) !important}
+.stLinkButton a[data-testid="stBaseLinkButton-primary"]:hover{background:var(--gold) !important;color:#fff !important}
 /* 사이드바: 4단계 묶음, 스크롤 없이 한 화면에 */
 section[data-testid="stSidebar"] [data-testid="stVerticalBlock"]{gap:.15rem}
 section[data-testid="stSidebar"] [data-testid="stSidebarHeader"]{height:2.2rem;min-height:0;padding-top:.5rem;margin-bottom:0}
@@ -342,6 +347,7 @@ section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"]{padding-to
 section[data-testid="stSidebar"] .stButton>button{min-height:31px !important;height:31px;padding:0 .75rem !important;font-size:.92rem !important}
 section[data-testid="stSidebar"] .stButton>button p{font-size:.92rem !important}
 section[data-testid="stSidebar"] hr{margin:.35rem 0 !important}
+section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"]:has(hr){margin-bottom:0}
 section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"]:has(.nav-group){margin-bottom:0}
 .nav-group{font-size:.72rem;line-height:1.3;letter-spacing:.08em;color:#93A7A5;padding:.6rem 0 .15rem .1rem}
 </style>

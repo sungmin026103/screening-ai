@@ -15,6 +15,8 @@ import io
 import re
 from dataclasses import dataclass, field
 
+import search_live
+
 HANGUL = re.compile(r"[가-힣]")
 
 REFS = {
@@ -22,6 +24,11 @@ REFS = {
                 "statement: an updated guideline for reporting systematic reviews. BMJ. 372: n71 (2021)",
     "mcgowan2016": "McGowan J, Sampson M, Salzwedel DM, Cogo E, Foerster V, Lefebvre C. PRESS Peer Review of "
                    "Electronic Search Strategies: 2015 guideline statement. J. Clin. Epidemiol. 75: 40-46 (2016)",
+    "sampson2006": "Sampson M, Zhang L, Morrison A, Barrowman NJ, Clifford TJ, Platt RW, et al. An alternative to the hand "
+                   "searching gold standard: validating methodological search filters using relative recall. BMC Med. Res. "
+                   "Methodol. 6: 33 (2006)",
+    "rethlefsen2021": "Rethlefsen ML, Kirtley S, Waffenschmidt S, Ayala AP, Moher D, Page MJ, et al. PRISMA-S: an extension to "
+                      "the PRISMA Statement for Reporting Literature Searches in Systematic Reviews. Syst. Rev. 10: 39 (2021)",
     "hooijmans2014": "Hooijmans CR, Rovers MM, de Vries RBM, Leenaars M, Ritskes-Hoitinga M, Langendam MW. SYRCLE's "
                      "risk of bias tool for animal studies. BMC Med. Res. Methodol. 14: 43 (2014)",
     "sterne2019": "Sterne JAC, Savović J, Page MJ, Elbers RG, Blencowe NS, Boutron I, et al. RoB 2: a revised tool "
@@ -69,7 +76,8 @@ REFS = {
                        "36(3): 1-48 (2010)",
 }
 CITE = {
-    "page2021": "Page et al., 2021", "mcgowan2016": "McGowan et al., 2016", "hooijmans2014": "Hooijmans et al., 2014",
+    "page2021": "Page et al., 2021", "mcgowan2016": "McGowan et al., 2016", "sampson2006": "Sampson et al., 2006",
+    "rethlefsen2021": "Rethlefsen et al., 2021", "hooijmans2014": "Hooijmans et al., 2014",
     "sterne2019": "Sterne et al., 2019", "higgins2023": "Higgins et al., 2023", "hedges1981": "Hedges, 1981",
     "hedges1999": "Hedges et al., 1999", "cheung2014": "Cheung, 2014", "pustejovsky2018": "Pustejovsky and Tipton, 2018",
     "tipton2015": "Tipton, 2015", "inthout2014": "IntHout et al., 2014", "dersimonian1986": "DerSimonian and Laird, 1986",
@@ -218,11 +226,19 @@ def build_methods(inp: MethodsInputs, pico: dict | None = None, import_stats: di
              if has_mesh else "The search strategy combined free-text keywords") +
             f" for {len(concepts)} concepts ({_join(names)}); synonyms were joined with OR and concepts with AND.")
         s_parts.append("Truncation and spelling variants were applied, and the strategy was checked against the "
-                       f"Peer Review of Electronic Search Strategies (PRESS) 2015 checklist {doc.c('mcgowan2016')}.")
+                       f"Peer Review of Electronic Search Strategies (PRESS) 2015 checklist {doc.c('mcgowan2016')}. The search is reported according to PRISMA-S {doc.c('rethlefsen2021')}.")
     else:
         s_parts.append("The search strategy combined controlled vocabulary (MeSH and Emtree) with free-text "
                        "keywords using Boolean operators (AND, OR). The core search terms included "
                        f"{_blank('core search terms')}.")
+    live, v = search.get("live") or {}, search.get("version")      # 검색어를 바꾼 뒤의 옛 재현율은 쓰지 않는다
+    if live and live.get("sig") != search_live.signature(search):
+        live = {}
+    row = (live.get("rows") or {}).get(str(v)) or {}
+    if live.get("seeds") and row:
+        s_parts.append(f"Search sensitivity was validated against {len(live['seeds'])} benchmark articles known to be eligible; "
+                       f"the PubMed strategy retrieved {len(row['found'])} of {len(live['seeds'])} (relative recall "
+                       f"{100 * len(row['found']) / len(live['seeds']):.0f}%) {doc.c('sampson2006')}.")
     pubmed = (search.get("queries") or {}).get("PubMed")
     s_parts.append(f"A representative PubMed search string was as follows: {pubmed}." if pubmed else
                    f"A representative PubMed search string was as follows: {_blank('PubMed search string')}.")

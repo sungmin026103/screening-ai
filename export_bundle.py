@@ -25,15 +25,16 @@ def items(active: str, records) -> list[dict]:
     result = ss.get("screening_result")
     pdf = ss.get("pdf_extractions") or []
     search = load_project_state(active, "search_builder", {}) or {}
-    cs = [S.Concept(c.get("name") or "Concept", c.get("role", "P"), S.lines(c.get("headings", "")),
-                    S.lines(c.get("terms", "")), c.get("explode", True)) for c in search.get("concepts") or []]
-    lim = S.Limits(**(search.get("limits") or {}))
+    cs, lim, exclude, version = S.from_state(search)
+    dbs = [d for d in S.DBS if d in (search.get("dbs") or S.DBS)]
     meta = ss.get("_bundle_meta")
     has_meta = bool(ss.get("meta_raw"))
 
     def queries():
-        body = "\n\n".join(f"## {db}\n{S.build_query(cs, db, lim, search.get('exclude') or [])}" for db in S.DBS)
-        return {"01_Search/search_strategies.txt": body.encode("utf-8-sig")}
+        body = "\n\n".join(f"## {db}\n{S.build_query(cs, db, lim, exclude, version)}" for db in dbs)
+        import search_report
+        return {"01_Search/search_strategies.txt": body.encode("utf-8-sig"),
+                "01_Search/Search_strategy_supplement.docx": search_report.to_docx(search)}
 
     def screening():
         out = {"02_Screening/Records.xlsx": dataframe_to_excel_bytes(screening_export(records))}
@@ -53,7 +54,7 @@ def items(active: str, records) -> list[dict]:
 
     need = "「메타분석 Figure」 화면을 한 번 열면 포함됩니다" if has_meta else "메타분석 데이터가 없습니다"
     return [
-        {"name": "검색식 (6개 DB)", "ready": any(c.terms or c.headings for c in cs), "note": "검색식이 비어 있습니다", "make": queries},
+        {"name": f"검색식 ({len(dbs)}개 DB)", "ready": any(c.terms or c.headings for c in cs), "note": "검색식이 비어 있습니다", "make": queries},
         {"name": "문헌 목록 · 선별 결과", "ready": not records.empty, "note": "가져온 문헌이 없습니다", "make": screening},
         {"name": "PRISMA 흐름도", "ready": not records.empty, "note": "가져온 문헌이 없습니다",
          "make": lambda: {f"03_PRISMA/{k}": v for k, v in P.export(prisma_page.current(active, records)).items()}},

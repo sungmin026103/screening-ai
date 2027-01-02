@@ -621,23 +621,14 @@ if nav == "dashboard":
     meta_done = any(st.session_state.get(k) for k in ["meta_r_result", "meta_raw", "meta_result"])
     pico_done = bool(pico and any(v for v in pico.values()))
     ai_n = ai_screening.counts(records, st.session_state.get("ai_screen"))["judged"]
-    flags = [not records.empty, pico_done, result is not None or ai_n > 0, meta_done]
-    statuses, current_found = [], False
-    for flag in flags:
-        if flag:
-            statuses.append("done")
-        elif not current_found:
-            statuses.append("current"); current_found = True
-        else:
-            statuses.append("pending")
-    statuses.append("current" if statuses[-1] == "done" else "pending")
-    stepper([
-        {"label":"문헌 가져오기", "value":f"{len(records):,}" if not records.empty else "", "status":statuses[0]},
-        {"label":"PICO 설정", "value":"완료" if pico_done else "", "status":statuses[1]},
-        {"label":"AI 스크리닝", "value":f"{priority_n:,}" if result else (f"{ai_n:,}" if ai_n else ""), "status":statuses[2]},
-        {"label":"메타분석", "value":"완료" if meta_done else "", "status":statuses[3]},
-        {"label":"내보내기", "value":"", "status":statuses[4]},
-    ])
+    done = _nav_done(active)
+    steps = [("pico", "PICO 설정", pico_done, "완료"), ("search", "검색식", "search" in done, "완료"),
+             ("import", "문헌 가져오기", not records.empty, f"{len(records):,}"),
+             ("ai_screen", "AI 스크리닝", result is not None or ai_n > 0, f"{priority_n:,}" if result else f"{ai_n:,}"),
+             ("meta", "메타분석", meta_done, "완료"), ("export", "내보내기", False, "")]
+    next_key = next(k for k, _l, ok, _v in steps if not ok)      # 아직 안 한 첫 단계
+    stepper([{"label": label, "value": v if ok else "", "status": "done" if ok else "current" if k == next_key else "pending"}
+             for k, label, ok, v in steps])
 
     lower_left, lower_right = st.columns([1.15, .85])
     with lower_left:
@@ -645,9 +636,10 @@ if nav == "dashboard":
         activity_feed(st.session_state.activity_log[:5])
     with lower_right:
         st.markdown('<div class="section-title" style="margin-top:20px;">다음 작업</div>', unsafe_allow_html=True)
-        actions = [("import", "문헌 가져오기"), ("pico", "PICO 설정"), ("ai_screen", "AI 판정"), ("meta", "메타분석 Figure")]
-        for target, label in actions:
-            if st.button(label, key=f"dash_action_{target}", width="stretch"):
+        for target, label, ok, _v in steps:
+            if ok:
+                continue
+            if st.button(label, key=f"dash_action_{target}", width="stretch", type="primary" if target == next_key else "secondary"):
                 st.session_state.nav = target
                 st.rerun()
 
